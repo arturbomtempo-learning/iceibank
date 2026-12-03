@@ -21,3 +21,10 @@ desktop.ini
 .DS_Store
 # Vídeo de apresentação (hospedado no YouTube, excede o limite do GitHub)
 presentation/
+
+# Sprint 4
+.env
+agencia/data/
+serverless/build/
+agencia-express/data/
+agencia-express/serverless/build/
