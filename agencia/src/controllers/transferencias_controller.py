@@ -4,11 +4,12 @@ import config
 from services import auth_service
 from services.mensageria import publicar
 from services.relogio_vetorial import vetor_valido
+from services.saldo import saldo_disponivel
 
 
 def _estado():
     return (
-        current_app.config["CONTAS"],
+        current_app.config["ESTADO"],
         current_app.config["RELOGIO"],
         current_app.config["REGISTRO"],
         current_app.config["ID_AGENCIA"],
@@ -25,25 +26,36 @@ def transferir():
     id_destino = corpo.get("idDestino")
     valor = corpo.get("valor")
 
-    contas, relogio, registro, id_agencia = _estado()
+    estado, relogio, registro, id_agencia = _estado()
 
     if not isinstance(id_origem, int) or not isinstance(id_destino, int):
         return jsonify({"erro": "Os campos 'idOrigem' e 'idDestino' devem ser números inteiros."}), 400
     if not _numero_positivo(valor):
         return jsonify({"erro": "O campo 'valor' deve ser um número positivo."}), 400
 
-    conta_origem = contas.get(id_origem)
+    conta_origem = estado.contas.get(id_origem)
     if conta_origem is None:
         return jsonify({"erro": "Conta de origem não encontrada nesta agência."}), 404
     if not auth_service.pode_operar_conta(request.token_payload, conta_origem):
         return jsonify({"erro": "Você não tem permissão para transferir desta conta."}), 403
-    if conta_origem["saldo"] < valor:
-        return jsonify({"erro": "Saldo insuficiente."}), 400
 
     agencia_destino = config.agencia_responsavel(id_destino)
 
+    with estado.lock:
+        if saldo_disponivel(conta_origem) < valor:
+            return jsonify({"erro": "Saldo insuficiente."}), 400
+
+        conta_destino = estado.contas.get(id_destino)
+
+        if agencia_destino == id_agencia and conta_destino is None:
+            return jsonify({"erro": "Conta de destino não encontrada."}), 404
+
+        conta_origem["saldo"] -= valor
+        if agencia_destino == id_agencia:
+            conta_destino["saldo"] += valor
+        estado.salvar()
+
     vetor_debito = relogio.evento_local()
-    conta_origem["saldo"] -= valor
     registro.registrar(
         "TRANSFERENCIA_DEBITO",
         vetor_debito,
@@ -51,15 +63,7 @@ def transferir():
     )
 
     if agencia_destino == id_agencia:
-        conta_destino = contas.get(id_destino)
-
-        if conta_destino is None:
-            conta_origem["saldo"] += valor
-            return jsonify({"erro": "Conta de destino não encontrada."}), 404
-
         vetor_credito = relogio.evento_local()
-
-        conta_destino["saldo"] += valor
         registro.registrar(
             "TRANSFERENCIA_CREDITO",
             vetor_credito,
@@ -85,7 +89,7 @@ def transferir():
     )
 
 
-def aplicar_credito_remoto(contas, relogio, registro, mensagem, id_agencia):
+def aplicar_credito_remoto(estado, relogio, registro, mensagem, id_agencia):
     id_conta = mensagem.get("idConta")
     valor = mensagem.get("valor")
     vetor_envio = mensagem.get("vetorEnvio")
@@ -100,7 +104,7 @@ def aplicar_credito_remoto(contas, relogio, registro, mensagem, id_agencia):
 
     vetor = relogio.ao_receber(vetor_envio)
 
-    conta = contas.get(id_conta)
+    conta = estado.contas.get(id_conta)
     if conta is None:
         registro.registrar(
             "CREDITO_REMOTO_FALHOU",
@@ -115,7 +119,10 @@ def aplicar_credito_remoto(contas, relogio, registro, mensagem, id_agencia):
         _confirmar(relogio, id_agencia, mensagem, False, "conta nao encontrada")
         return
 
-    conta["saldo"] += valor
+    with estado.lock:
+        conta["saldo"] += valor
+        estado.salvar()
+
     registro.registrar(
         "TRANSFERENCIA_CREDITO_REMOTO",
         vetor,
@@ -154,7 +161,7 @@ def _confirmar(relogio, id_agencia, mensagem, aplicado, motivo):
         print(f"[mensageria] falha ao publicar confirmação: {erro!r}", flush=True)
 
 
-def aplicar_confirmacao(contas, relogio, registro, mensagem):
+def aplicar_confirmacao(estado, relogio, registro, mensagem):
     id_origem = mensagem.get("idOrigem")
     valor = mensagem.get("valor")
     vetor_envio = mensagem.get("vetorEnvio")
@@ -182,7 +189,7 @@ def aplicar_confirmacao(contas, relogio, registro, mensagem):
         registro.registrar("TRANSFERENCIA_CONFIRMADA", vetor, detalhes)
         return
 
-    conta = contas.get(id_origem)
+    conta = estado.contas.get(id_origem)
 
     if conta is None:
         registro.registrar(
@@ -192,7 +199,10 @@ def aplicar_confirmacao(contas, relogio, registro, mensagem):
         )
         return
 
-    conta["saldo"] += valor
+    with estado.lock:
+        conta["saldo"] += valor
+        estado.salvar()
+
     registro.registrar(
         "TRANSFERENCIA_ESTORNADA",
         vetor,

@@ -5,10 +5,12 @@ from controllers import (
     bully_controller,
     contas_controller,
     extrato_controller,
+    protocolo_controller,
     transferencias_controller,
     usuarios_controller,
 )
 from middlewares.auth_middleware import requer_admin, requer_autenticacao, requer_servico
+from middlewares.autenticacao_interna import requer_token_interno
 
 rotas = Blueprint("rotas", __name__)
 
@@ -59,10 +61,22 @@ rotas.add_url_rule(
     methods=["GET"],
 )
 
-rotas.add_url_rule("/bully/eleicao", view_func=bully_controller.receber_eleicao, methods=["POST"])
+rotas.add_url_rule(
+    "/bully/eleicao",
+    view_func=requer_token_interno(bully_controller.receber_eleicao),
+    methods=["POST"],
+)
 
 rotas.add_url_rule(
-    "/bully/coordenador", view_func=bully_controller.receber_coordenador, methods=["POST"]
+    "/bully/coordenador",
+    view_func=requer_token_interno(bully_controller.receber_coordenador),
+    methods=["POST"],
 )
 
 rotas.add_url_rule("/bully/lider", view_func=bully_controller.consultar_lider, methods=["GET"])
+
+rotas.add_url_rule(
+    "/2pc/transacoes",
+    view_func=requer_token_interno(protocolo_controller.listar_transacoes),
+    methods=["GET"],
+)

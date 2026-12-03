@@ -9,6 +9,7 @@ from werkzeug.serving import make_server
 import config
 from controllers import transferencias_controller
 from routes import rotas
+from services.armazenamento import EstadoDuravel
 from services.bully_service import ServicoBully
 from services.mensageria import assinar
 from services.registro_eventos import RegistroEventos
@@ -25,7 +26,7 @@ def criar_app(id_agencia):
     app.config["ID_AGENCIA"] = id_agencia
     app.config["RELOGIO"] = RelogioVetorial(id_agencia, config.NUMERO_AGENCIAS)
     app.config["REGISTRO"] = RegistroEventos(f"agencia-{id_agencia}")
-    app.config["CONTAS"] = {}
+    app.config["ESTADO"] = EstadoDuravel(id_agencia)
     app.config["BULLY"] = ServicoBully(
         id_agencia, app.config["RELOGIO"], app.config["REGISTRO"]
     )
@@ -36,14 +37,14 @@ def criar_app(id_agencia):
         id_agencia,
         {
             "creditar": lambda mensagem: transferencias_controller.aplicar_credito_remoto(
-                app.config["CONTAS"],
+                app.config["ESTADO"],
                 app.config["RELOGIO"],
                 app.config["REGISTRO"],
                 mensagem,
                 id_agencia,
             ),
             "confirmacao": lambda mensagem: transferencias_controller.aplicar_confirmacao(
-                app.config["CONTAS"],
+                app.config["ESTADO"],
                 app.config["RELOGIO"],
                 app.config["REGISTRO"],
                 mensagem,
@@ -62,13 +63,17 @@ if __name__ == "__main__":
         print(f"Agência {id_agencia} não configurada em config.py")
         sys.exit(1)
 
+    if not config.TOKEN_INTERNO:
+        print("Defina TOKEN_INTERNO (segredo compartilhado entre as agências).")
+        sys.exit(1)
+
     porta = urlparse(agencia_config["url"]).port
 
     if config.JWT_SECRET_KEY == "chave-de-desenvolvimento-nao-use-em-producao":
         print("[aviso] JWT_SECRET_KEY está com o valor padrão de .env.example - troque antes de ir além do ambiente local.", flush=True)
 
     app = criar_app(id_agencia)
-    servidor = make_server("127.0.0.1", porta, app, threaded=True)
+    servidor = make_server(os.environ.get("HOST", "127.0.0.1"), porta, app, threaded=True)
     print(f"[Agência {id_agencia}] ouvindo na porta {porta}", flush=True)
 
     app.config["BULLY"].iniciar_eleicao_em_segundo_plano()

@@ -4,6 +4,7 @@ import time
 import requests
 
 import config
+from services.cliente_interno import cliente_interno
 
 TIMEOUT_SEGUNDOS = 1
 INTERVALO_HEARTBEAT_SEGUNDOS = 3
@@ -25,7 +26,7 @@ class ServicoBully:
         return [agencia for agencia in config.AGENCIAS if agencia["id"] != self.id_agencia]
 
     def _enviar(self, agencia, rota, corpo):
-        resposta = requests.post(
+        resposta = cliente_interno.post(
             f"{agencia['url']}{rota}",
             json={**corpo, "vetorEnvio": self.relogio.ao_enviar()},
             timeout=TIMEOUT_SEGUNDOS,
@@ -104,7 +105,7 @@ class ServicoBully:
         agencia = config.agencia_por_id(lider)
 
         try:
-            resposta = requests.get(f"{agencia['url']}/bully/lider", timeout=TIMEOUT_SEGUNDOS)
+            resposta = cliente_interno.get(f"{agencia['url']}/bully/lider", timeout=TIMEOUT_SEGUNDOS)
             resposta.raise_for_status()
         except requests.RequestException:
             vetor = self.relogio.evento_local()

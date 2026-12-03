@@ -7,7 +7,16 @@ load_dotenv()
 OFFSET = 35
 
 NUMERO_AGENCIAS = 3
-PORTA_BASE = 4000 + OFFSET
+PORTA_BASE = int(os.environ.get("PORTA_BASE", str(4000 + OFFSET)))
+
+HOSTS = os.environ.get("AGENCIAS_HOSTS", "localhost,localhost,localhost").split(",")
+
+DATA_DIR = os.environ.get(
+    "DATA_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+)
+USUARIOS_DIR = os.environ.get("USUARIOS_DIR", DATA_DIR)
+
+TOKEN_INTERNO = os.environ.get("TOKEN_INTERNO", "")
 
 try:
     JWT_SECRET_KEY = os.environ["JWT_SECRET_KEY"]
@@ -18,9 +27,13 @@ except KeyError as erro:
     ) from erro
 
 AGENCIAS = [
-    {"id": 0, "url": f"http://localhost:{PORTA_BASE}"},
-    {"id": 1, "url": f"http://localhost:{PORTA_BASE + 1}"},
-    {"id": 2, "url": f"http://localhost:{PORTA_BASE + 2}"},
+    {
+        "id": id_agencia,
+        "url": os.environ.get(
+            f"AGENCIA_URL_{id_agencia}", f"http://{HOSTS[id_agencia]}:{PORTA_BASE + id_agencia}"
+        ),
+    }
+    for id_agencia in range(NUMERO_AGENCIAS)
 ]
 
 ORIGENS_PERMITIDAS = os.environ.get(

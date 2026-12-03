@@ -4,13 +4,15 @@ import threading
 
 from werkzeug.security import generate_password_hash
 
+import config
+
 PAPEL_ADMIN = "admin"
 PAPEL_CLIENTE = "cliente"
 
 USUARIO_ADMIN_PADRAO = "admin"
 SENHA_ADMIN_PADRAO = "admin1234"
 
-_pasta_dados = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data")
+_pasta_dados = config.USUARIOS_DIR
 _caminho_arquivo = os.path.join(_pasta_dados, "usuarios.json")
 _lock = threading.Lock()
 

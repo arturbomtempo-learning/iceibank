@@ -9,17 +9,17 @@ TIMEOUT_SEGUNDOS = 5
 
 def _estado():
     return (
-        current_app.config["CONTAS"],
+        current_app.config["ESTADO"],
         current_app.config["ID_AGENCIA"],
     )
 
 
 def _contas_locais(usuario, e_admin):
-    contas, id_agencia = _estado()
+    estado, id_agencia = _estado()
 
     return [
         {**conta, "agencia": id_agencia}
-        for conta in contas.values()
+        for conta in list(estado.contas.values())
         if e_admin or conta.get("dono") == usuario
     ]
 
