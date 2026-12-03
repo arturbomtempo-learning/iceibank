@@ -1,59 +1,57 @@
 import express from 'express';
 import * as config from './config.js';
-import routes from './routes.js';
+import criarContasController from './controllers/contasController.js';
+import criarProtocoloController from './controllers/protocoloController.js';
+import criarTransferenciasController from './controllers/transferenciasController.js';
+import criarRotas from './routes.js';
+import EstadoDuravel from './services/armazenamento.js';
 import criarServicoBully from './services/bullyService.js';
+import criarCoordenador from './services/coordenador.js';
 import RegistroEventos from './services/eventLog.js';
-import { assinar } from './services/mensageria.js';
+import criarEventosNuvem from './services/eventosNuvem.js';
+import criarParticipante from './services/participante.js';
 import RelogioVetorial from './services/vectorClock.js';
 
-const idAgencia = parseInt(process.env.AGENCIA_ID || '0', 10);
-const agenciaConfig = config.AGENCIAS.find((a) => a.id === idAgencia);
+const idAgencia = parseInt(process.env.AGENCIA_ID, 10);
 
-if (!agenciaConfig) {
-    console.error(`Agência ${idAgencia} não configurada em config.js`);
+if (![0, 1, 2].includes(idAgencia)) {
+    console.error('Defina AGENCIA_ID com 0, 1 ou 2.');
     process.exit(1);
 }
 
-const app = express();
-app.use(express.json());
+if (!config.TOKEN_INTERNO) {
+    console.error('Defina TOKEN_INTERNO (segredo compartilhado entre as agências).');
+    process.exit(1);
+}
 
+const estado = new EstadoDuravel(idAgencia);
 const relogio = new RelogioVetorial(idAgencia, config.NUMERO_AGENCIAS);
 const registro = new RegistroEventos(`agencia-${idAgencia}`);
-const contas = new Map();
-
-app.locals.idAgencia = idAgencia;
-app.locals.relogio = relogio;
-app.locals.registro = registro;
-app.locals.contas = contas;
-
 const bully = criarServicoBully(idAgencia, relogio, registro);
-app.locals.bully = bully;
+const eventosNuvem = criarEventosNuvem({ idAgencia, relogio, registro });
+const coordenador = criarCoordenador({ idAgencia, relogio, registro, estado, eventosNuvem });
+const participante = criarParticipante({ idAgencia, relogio, registro, estado });
 
-app.use('/', routes);
+coordenador.recuperar();
 
-assinar(idAgencia, (mensagem) => {
-    const { idConta, valor, vetorEnvio, origemAgencia } = mensagem;
-    const vetor = relogio.aoReceber(vetorEnvio);
-    const conta = contas.get(idConta);
+const app = express();
 
-    if (!conta) {
-        registro.registrar('CREDITO_REMOTO_FALHOU', vetor, {
-            idConta,
-            valor,
-            origemAgencia,
-            motivo: 'conta nao encontrada',
-        });
-        return;
-    }
+app.use(express.json());
+app.use(
+    criarRotas({
+        contas: criarContasController({ idAgencia, estado, relogio, registro }),
+        transferencias: criarTransferenciasController({ idAgencia, bully, coordenador }),
+        protocolo: criarProtocoloController({ bully, participante, coordenador, estado, relogio }),
+    })
+);
 
-    conta.saldo += valor;
-    registro.registrar('TRANSFERENCIA_CREDITO_REMOTO', vetor, { idConta, valor, origemAgencia });
-});
+const porta = new URL(config.AGENCIAS[idAgencia].url).port || process.env.PORT;
+const escutar = process.env.PORT || porta;
 
-const porta = new URL(agenciaConfig.url).port;
-
-app.listen(porta, () => {
-    console.log(`[Agência ${idAgencia}] ouvindo na porta ${porta}`);
+app.listen(escutar, () => {
+    console.log(`Agência ${idAgencia} no ar na porta ${escutar}`);
+    participante.iniciarResolucao();
+    coordenador.iniciarReentrega();
     bully.iniciarEleicao();
     bully.iniciarHeartbeat();
 });
