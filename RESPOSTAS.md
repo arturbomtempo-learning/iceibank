@@ -638,8 +638,8 @@ Na Parte F, o comportamento planejado é:
 1. Substituir o saldo provisório pelo saldo real de `contaAtual`.
 2. Marcar a operação na fila como **em conflito**, sem apagá-la.
 3. Mostrar à pessoa a operação pendente ao lado do estado atual da conta, com duas opções:
-   - **"Aplicar mesmo assim"**: reenvia com o `vetorAtual` do 409, agora como uma decisão consciente;
-   - **"Descartar"**: remove a operação da fila.
+    - **"Aplicar mesmo assim"**: reenvia com o `vetorAtual` do 409, agora como uma decisão consciente;
+    - **"Descartar"**: remove a operação da fila.
 
 O custo é um toque a mais. Em um app bancário, uma confirmação extra é muito mais barata do que mover dinheiro sem a pessoa saber.
 
@@ -699,3 +699,78 @@ O design reduz esse risco em várias camadas:
 6. **Escopo limitado ao seguro.** Só depósitos e saques vão para a fila, que é o que a agência sabe sincronizar. Transferências envolvem duas agências e o estorno da Saga, e continuam exigindo conexão.
 
 Fica um risco residual: a tela de transferência mostra o saldo já com as pendências. Se a pessoa tentar transferir dinheiro que ainda está só na fila, a agência recusa por saldo insuficiente, o que é seguro mas pode confundir. Um app real separaria "saldo disponível" de "saldo a confirmar", como os bancos fazem com depósitos em cheque, e só deixaria movimentar o disponível.
+
+# Sprint 4
+
+## Parte A - Persistência, containers e rotas internas protegidas
+
+### Questão 1
+
+Porque sobrescrever o arquivo definitivo não é uma operação única. Abrir com `open(caminho, "w")` **zera o arquivo na hora**, e só depois o conteúdo novo é escrito, aos pedaços. Se a agência cair entre esses dois momentos, o disco pode ficar com:
+
+- **um arquivo vazio**, se a queda vier logo depois da abertura;
+- **um JSON pela metade**, como `{"contas": [[0, {"id": 0, "sal`, se vier no meio da escrita;
+- **um arquivo de tamanho certo, mas com lixo ou zeros**, se a máquina perder energia antes de o sistema operacional descarregar o cache no disco.
+
+Nos três casos a perda é total, e não só da última operação. Na volta, o `json.load` falha e a agência não sobe. Com o `restart: on-failure`, ela entra em um ciclo de quedas; ou, se alguém tratasse o erro como "arquivo novo", começaria sem nenhuma conta.
+
+O `EstadoDuravel` do `armazenamento.py` evita isso em três passos:
+
+1. **Escreve tudo em `estado-agencia-N.json.tmp`.** Uma queda aqui só estraga o temporário, que a carga ignora e o próximo `salvar()` sobrescreve.
+2. **Chama `os.fsync`.** Garante que os bytes estão no disco, e não só no cache, **antes** de o nome definitivo passar a apontar para eles.
+3. **Troca o nome com `os.replace`.** É atômico no mesmo sistema de arquivos (o temporário fica na mesma pasta, dentro do volume): quem ler o arquivo vê a versão antiga inteira ou a nova inteira, nunca uma mistura.
+
+Gravar contas, coordenações e participações **no mesmo arquivo** completa a garantia: a mudança de saldo e a mudança de estado da transação entram juntas ou não entram. No Flask, o `salvar()` ainda roda sob um `RLock`, porque o servidor atende requisições em várias threads e duas gravações simultâneas disputariam o mesmo `.tmp`. Vale notar que o `repositorio_usuarios.py` já usava temporário e `os.replace` desde o Sprint 1, mas sem `fsync`: protegia contra queda do processo, não contra queda de energia.
+
+### Questão 2
+
+**As contas sumiriam.** O disco de um container é efêmero: o `docker compose down` remove o container e tudo o que ele escreveu fora de um volume. No `up` seguinte, a agência sobe sem o `estado-agencia-N.json` e começa com zero contas, e os logs de eventos também se perdem. No ICEIBank Flask ainda iria junto o `usuarios.json`, que fica no volume compartilhado `usuarios`: sobraria só o `admin` semeado na primeira execução.
+
+Um detalhe: como o `Dockerfile` declara `VOLUME /dados`, o Docker criaria um **volume anônimo** mesmo sem a linha no compose. Isso não salva os dados: depois do `down`, o novo container ganha outro volume anônimo, vazio, e o antigo fica órfão, sem nome e sem ninguém que o monte. Na prática o efeito é o mesmo. O volume nomeado (`dados-0`, `dados-1`, `dados-2`) é o que liga o estado ao **serviço**, e não ao container.
+
+No meio de um 2PC, a perda é pior do que sumir saldo. Um participante que votou SIM fez uma **promessa durável**: gravou a participação como `PREPARADO`, com a reserva do valor, e só então respondeu. Perdendo o disco, ele esquece:
+
+- **que a transação existe**, e por isso também que deve consultar o coordenador para resolvê-la;
+- **o voto que deu** e a operação que prometeu aplicar;
+- **a reserva**, então o dinheiro prometido volta a parecer livre para outro saque ou transferência.
+
+O coordenador decidiu COMMIT justamente porque contou com essa promessa. Ao receber a decisão, o participante responde "Transação desconhecida por este participante." e não aplica nada, enquanto o outro lado aplica normalmente. O resultado é a quebra da **atomicidade**, que é o único motivo de o 2PC existir: o débito acontece e o crédito não, ou o contrário. É o mesmo dinheiro sumindo que o Sprint 4 veio corrigir, agora causado pela infraestrutura e não pelo código. E ninguém percebe sozinho, porque o coordenador já registrou a transação como concluída.
+
+### Questão 3
+
+**Sim.** O vetor vive só na memória do `RelogioVetorial`, mas os logs agora sobrevivem ao reinício, porque o `registro_eventos.py` grava no `DATA_DIR`, dentro do volume. O resultado é um log antigo com contadores altos seguido de eventos novos com contadores baixos, da mesma agência.
+
+Um cenário concreto, com a Agência 0:
+
+1. Ela registra três depósitos locais e chega a `[5, 2, 3]`. Depósitos não geram mensagem, então as outras agências não ficam sabendo desses eventos.
+2. O container é reiniciado (`docker compose restart agencia-0`) e o relógio volta a `[0, 0, 0]`.
+3. Ela registra um saque, com o vetor `[1, 0, 0]`.
+
+No log, o saque vem **depois** dos depósitos, mas `[1, 0, 0] < [5, 2, 3]` em todas as posições. Qualquer ferramenta que leia o vetor, como o `mesclar_logs.py` ou o `comparar_vetores` da Parte E do Sprint 3, concluiria que o saque **aconteceu antes** dos depósitos: a causalidade fica invertida. Pior, o contador da própria agência se repete, e dois eventos distintos passam a ter o mesmo carimbo. A sincronização offline do app também sofre: um app que guardou `vetorConhecido = [5, 2, 3]` recebe 409 contra um vetor "menor", sem conflito real.
+
+As mensagens das outras agências corrigem parte disso, porque o `ao_receber` faz o máximo posição a posição e devolve à Agência 0 o último valor dela **que as outras viram**. Mas eventos locais nunca enviados, como esses depósitos, ninguém viu, então a lacuna fica.
+
+A correção simples é **restaurar o vetor na subida**. Há dois caminhos, e o primeiro é o mais direto:
+
+- **Gravar o vetor no `EstadoDuravel`**, junto com as contas, a cada `salvar()`, e carregá-lo no construtor do `RelogioVetorial`. Ele já seria gravado de forma atômica junto com a operação que o avançou.
+- **Reconstruir a partir do próprio log**: ao subir, ler `eventos-agencia-N.jsonl` e iniciar o vetor com o máximo, posição a posição, de todos os `timestampVetorial` registrados. Não muda o formato de nenhum arquivo, mas a subida fica mais lenta à medida que o log cresce.
+
+Nos dois casos, o primeiro evento depois do reinício sai com `[6, 2, 3]`, e a ordem causal se mantém.
+
+### Questão 4
+
+A proteção resolve o problema que o roteiro descreve: alguém que descobre a URL de uma agência não consegue mais chamar `/bully/eleicao` ou `/2pc/decidir`. Os limites aparecem quando se pergunta **quem** está do outro lado:
+
+1. **Não há identidade.** O token prova que quem chama conhece o segredo, não **qual** agência é. A Agência 1 pode enviar `{"origemId": 2}` ou se passar pela coordenadora de uma transação, e a rota aceita.
+2. **Um único vazamento compromete tudo.** É o mesmo valor nas 3 agências, guardado em `.env` e em variáveis de ambiente que aparecem em `docker inspect`. Quem o obtiver chama qualquer rota interna de qualquer agência, inclusive `/2pc/decidir` com COMMIT.
+3. **Trafega em texto claro.** As agências conversam por HTTP, sem TLS. Qualquer um na mesma rede lê o cabeçalho `x-token-interno` e pode reutilizá-lo.
+4. **Não expira e não protege contra repetição.** Uma requisição capturada pode ser reenviada depois. A idempotência do 2PC evita aplicar a mesma decisão duas vezes, mas não impede alguém de chamar `preparar` para reservar fundos de terceiros.
+5. **As rotas internas ficam expostas.** O compose publica as portas 4000-4002 na máquina, então as rotas internas ficam acessíveis de fora da rede do Docker, só atrás do token.
+
+Mais robusto, em ordem de esforço:
+
+- **Rede privada.** Servir as rotas internas em uma porta própria, ligada só à rede interna do Docker e sem `ports:`, e publicar apenas as rotas públicas. O segredo deixa de ser a única barreira.
+- **Assinatura por requisição.** Em vez de enviar o segredo, enviar um HMAC do corpo com data e hora, e recusar mensagens antigas. O segredo nunca trafega, e a repetição fica limitada a uma janela curta. O projeto já tem algo nessa linha: o token de serviço JWT do `/interno/contas`, que expira e carrega a agência emissora no `sub`.
+- **TLS mútuo.** Cada agência recebe um certificado próprio, emitido por uma autoridade interna, e as duas pontas se autenticam. Resolve de uma vez a identidade, o sigilo do canal e o vazamento único, porque comprometer uma agência não permite se passar pelas outras. É o que malhas de serviço como Istio e Linkerd fazem automaticamente.
+
+Em qualquer opção, o segredo deveria sair do `.env` e ir para um gerenciador de segredos com rotação, como o AWS Secrets Manager, que o LocalStack da Parte F também emula.
