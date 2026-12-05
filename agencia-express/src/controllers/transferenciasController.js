@@ -1,53 +1,64 @@
 import * as config from '../config.js';
-import { publicar } from '../services/mensageria.js';
+import clienteInterno from '../services/clienteInterno.js';
 
-async function transferir(req, res) {
-    const { contas, relogio, registro, idAgencia } = req.app.locals;
-    const { idOrigem, idDestino, valor } = req.body;
+function criarTransferenciasController({ idAgencia, bully, coordenador }) {
+    async function transferir(req, res) {
+        const { idOrigem, idDestino, valor } = req.body;
 
-    const contaOrigem = contas.get(idOrigem);
-    if (!contaOrigem) {
-        return res.status(404).json({ erro: 'Conta de origem não encontrada nesta agência.' });
-    }
-
-    if (contaOrigem.saldo < valor) {
-        return res.status(400).json({ erro: 'Saldo insuficiente.' });
-    }
-
-    const agenciaDestino = config.agenciaResponsavel(idDestino);
-    const vetorDebito = relogio.eventoLocal();
-
-    contaOrigem.saldo -= valor;
-    registro.registrar('TRANSFERENCIA_DEBITO', vetorDebito, { idOrigem, idDestino, valor });
-
-    if (agenciaDestino === idAgencia) {
-        const contaDestino = contas.get(idDestino);
-
-        if (!contaDestino) {
-            contaOrigem.saldo += valor;
-            return res.status(404).json({ erro: 'Conta de destino não encontrada.' });
+        if (
+            !Number.isInteger(idOrigem) ||
+            !Number.isInteger(idDestino) ||
+            typeof valor !== 'number' ||
+            valor <= 0
+        ) {
+            return res
+                .status(400)
+                .json({ erro: 'Informe idOrigem, idDestino (inteiros) e valor (> 0).' });
         }
 
-        const vetorCredito = relogio.eventoLocal();
+        if (idOrigem === idDestino) {
+            return res.status(400).json({ erro: 'Origem e destino devem ser diferentes.' });
+        }
 
-        contaDestino.saldo += valor;
-        registro.registrar('TRANSFERENCIA_CREDITO', vetorCredito, { idOrigem, idDestino, valor });
+        const lider = bully.obterLiderAtual();
 
-        return res.json({ mensagem: 'Transferência concluída (mesma agência).' });
+        if (lider === null) {
+            return res.status(503).json({ erro: 'Sem líder eleito no momento. Tente novamente.' });
+        }
+
+        try {
+            if (lider === idAgencia) {
+                const r = await coordenador.coordenar({ idOrigem, idDestino, valor });
+                return res.status(r.resultado === 'COMMIT' ? 200 : 422).json(r);
+            }
+
+            const url = config.AGENCIAS.find((a) => a.id === lider).url;
+            const resp = await clienteInterno.post(
+                `${url}/2pc/coordenar`,
+                { idOrigem, idDestino, valor },
+                { timeout: 15000, validateStatus: () => true }
+            );
+
+            return res.status(resp.status).json(resp.data);
+        } catch (erro) {
+            return res
+                .status(503)
+                .json({ erro: 'Coordenador indisponível. Nada foi aplicado; tente novamente.' });
+        }
     }
 
-    const vetorEnvio = relogio.aoEnviar();
-    
-    await publicar(`agencia.${agenciaDestino}.creditar`, {
-        idConta: idDestino,
-        valor,
-        vetorEnvio,
-        origemAgencia: idAgencia,
-    });
+    async function coordenarARequisicao(req, res) {
+        if (bully.obterLiderAtual() !== idAgencia) {
+            return res.status(409).json({ erro: 'Esta agência não é a líder.' });
+        }
 
-    res.json({
-        mensagem: 'Transferência publicada para a agência de destino (entrega assíncrona).',
-    });
+        const { idOrigem, idDestino, valor } = req.body;
+        const r = await coordenador.coordenar({ idOrigem, idDestino, valor });
+
+        res.status(r.resultado === 'COMMIT' ? 200 : 422).json(r);
+    }
+
+    return { transferir, coordenarARequisicao };
 }
 
-export { transferir };
+export default criarTransferenciasController;
