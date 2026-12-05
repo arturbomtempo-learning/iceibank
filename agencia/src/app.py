@@ -12,6 +12,7 @@ from routes import rotas
 from services.armazenamento import EstadoDuravel
 from services.bully_service import ServicoBully
 from services.mensageria import assinar
+from services.participante import Participante
 from services.registro_eventos import RegistroEventos
 from services.relogio_vetorial import RelogioVetorial
 
@@ -29,6 +30,9 @@ def criar_app(id_agencia):
     app.config["ESTADO"] = EstadoDuravel(id_agencia)
     app.config["BULLY"] = ServicoBully(
         id_agencia, app.config["RELOGIO"], app.config["REGISTRO"]
+    )
+    app.config["PARTICIPANTE"] = Participante(
+        id_agencia, app.config["RELOGIO"], app.config["REGISTRO"], app.config["ESTADO"]
     )
 
     app.register_blueprint(rotas)
@@ -76,6 +80,7 @@ if __name__ == "__main__":
     servidor = make_server(os.environ.get("HOST", "127.0.0.1"), porta, app, threaded=True)
     print(f"[Agência {id_agencia}] ouvindo na porta {porta}", flush=True)
 
+    app.config["PARTICIPANTE"].iniciar_resolucao()
     app.config["BULLY"].iniciar_eleicao_em_segundo_plano()
     app.config["BULLY"].iniciar_heartbeat()
 

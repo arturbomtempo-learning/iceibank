@@ -5,7 +5,7 @@ import * as config from '../config.js';
 class EstadoDuravel {
     constructor(idAgencia) {
         fs.mkdirSync(config.DATA_DIR, { recursive: true });
-        
+
         this.caminho = path.join(config.DATA_DIR, `estado-agencia-${idAgencia}.json`);
         this.contas = new Map();
         this.coordenacoes = new Map();
@@ -38,3 +38,5 @@ class EstadoDuravel {
         fs.renameSync(temporario, this.caminho);
     }
 }
+
+export default EstadoDuravel;

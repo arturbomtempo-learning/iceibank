@@ -92,7 +92,10 @@ function criarServicoBully(idAgencia, relogio, registro) {
             await iniciarEleicao();
             return;
         }
-        if (liderAtual === idAgencia) return; // eu sou a lider, nada a verificar
+
+        if (liderAtual === idAgencia) {
+            return;
+        }
 
         const liderInfo = config.AGENCIAS.find((a) => a.id === liderAtual);
         try {

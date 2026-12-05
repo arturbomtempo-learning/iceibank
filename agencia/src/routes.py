@@ -76,6 +76,18 @@ rotas.add_url_rule(
 rotas.add_url_rule("/bully/lider", view_func=bully_controller.consultar_lider, methods=["GET"])
 
 rotas.add_url_rule(
+    "/2pc/preparar",
+    view_func=requer_token_interno(protocolo_controller.preparar),
+    methods=["POST"],
+)
+
+rotas.add_url_rule(
+    "/2pc/decidir",
+    view_func=requer_token_interno(protocolo_controller.decidir),
+    methods=["POST"],
+)
+
+rotas.add_url_rule(
     "/2pc/transacoes",
     view_func=requer_token_interno(protocolo_controller.listar_transacoes),
     methods=["GET"],

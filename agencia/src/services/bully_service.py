@@ -84,8 +84,16 @@ class ServicoBully:
         self.iniciar_eleicao_em_segundo_plano()
 
     def receber_coordenador(self, lider_id, vetor_recebido):
-        self._lider_atual = lider_id
         vetor = self.relogio.ao_receber(vetor_recebido)
+
+        if lider_id < self.id_agencia:
+            self.registro.registrar(
+                "LIDER_MENOR_REJEITADO", vetor, {"liderId": lider_id, "agencia": self.id_agencia}
+            )
+            self.iniciar_eleicao_em_segundo_plano()
+            return
+
+        self._lider_atual = lider_id
         self.registro.registrar(
             "LIDER_ANUNCIADO", vetor, {"liderId": lider_id, "agencia": self.id_agencia}
         )

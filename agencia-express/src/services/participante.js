@@ -67,7 +67,10 @@ function criarParticipante({ idAgencia, relogio, registro, estado }) {
 
         const minhas = [...estado.participacoes.values()].filter((x) => x.txId === txId);
         if (minhas.length === 0) {
-            if (decisao === 'ABORT') return { ok: true, vetorEnvio: relogio.aoEnviar() };
+            if (decisao === 'ABORT') {
+                return { ok: true, vetorEnvio: relogio.aoEnviar() };
+            }
+
             return { erro: 'Transação desconhecida por este participante.' };
         }
 
@@ -90,7 +93,9 @@ function criarParticipante({ idAgencia, relogio, registro, estado }) {
                 }
                 p.estado = 'COMMITADO';
             } else {
-                if (tipo === 'DEBITO') conta.reservado -= valor;
+                if (tipo === 'DEBITO') {
+                    conta.reservado -= valor;
+                }
                 p.estado = 'ABORTADO';
             }
 
