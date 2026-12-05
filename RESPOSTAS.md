@@ -774,3 +774,58 @@ Mais robusto, em ordem de esforço:
 - **TLS mútuo.** Cada agência recebe um certificado próprio, emitido por uma autoridade interna, e as duas pontas se autenticam. Resolve de uma vez a identidade, o sigilo do canal e o vazamento único, porque comprometer uma agência não permite se passar pelas outras. É o que malhas de serviço como Istio e Linkerd fazem automaticamente.
 
 Em qualquer opção, o segredo deveria sair do `.env` e ir para um gerenciador de segredos com rotação, como o AWS Secrets Manager, que o LocalStack da Parte F também emula.
+
+## Parte B - O participante do 2PC
+
+### Questão 1
+
+Porque o voto SIM é uma **promessa**, e quem recebe a promessa age com base nela. Assim que o coordenador recebe SIM de todos, ele decide COMMIT e manda o outro participante aplicar a parte dele. A partir desse momento, a promessa precisa sobreviver a qualquer queda, e a única memória que sobrevive é o disco.
+
+No `participante.py`, a ordem dentro do `preparar` é: reservar o valor na conta, gravar a participação como `PREPARADO` com `estado.salvar()` (temporário, `fsync` e `os.replace`) e só então devolver `{"voto": "SIM"}`. O ponto de falha `participante-apos-votar` fica exatamente entre a gravação e a resposta, para provar essa garantia: com `FALHA_2PC=participante-apos-votar`, a agência cai sem responder e, ao voltar, a conta ainda mostra `reservado: 100` e `disponivel: 900`. A participação continua `PREPARADO`, e a agência passa a consultar o coordenador sozinha.
+
+Se gravasse **depois** de responder, haveria uma janela em que o SIM já saiu, mas nada está no disco. Uma queda nessa janela faz a agência voltar **sem saber que prometeu nada**:
+
+- **A reserva some.** Os R$ 100 voltam a parecer livres, e outro saque ou transferência pode gastá-los antes de o COMMIT chegar.
+- **O COMMIT é recusado.** Quando a decisão chega, o participante não encontra a transação e responde 409, "Transação desconhecida por este participante.". O outro participante já aplicou o crédito, então o dinheiro aparece numa conta sem sair da outra.
+- **Ninguém resolve a dúvida.** A rotina de resolução só procura participações `PREPARADO` no disco. Uma promessa esquecida nunca é consultada.
+
+Gravar antes de responder fecha essa janela: ou a agência caiu antes de gravar, e o coordenador não recebeu voto nenhum (conta como NAO, e a transação aborta), ou caiu depois, e a promessa está no disco. O pior caso deixa de ser inconsistência e passa a ser só demora.
+
+### Questão 2
+
+Ser idempotente significa que **receber a mesma mensagem uma vez ou várias produz exatamente o mesmo efeito**. No participante, isso vale para as duas fases:
+
+- **`preparar` repetido** encontra a participação pela chave `txId:tipo`, devolve o mesmo voto e não reserva de novo;
+- **`decidir` repetido** só aplica participações ainda em `PREPARADO`. A partir da segunda vez, elas já estão `COMMITADO` ou `ABORTADO` e são ignoradas, mas a resposta continua `{"ok": true}`.
+
+A evidência `participante-commit-idempotente.png`, de 01:17:56, mostra isso: o mesmo COMMIT do `teste-1` foi enviado duas vezes. As duas responderam `HTTP 200`, a conta terminou com `saldo: 900` e `reservado: 0`, e o log da agência registra **um único** `2PC_COMMIT_APLICADO`. Sem a idempotência, o segundo COMMIT teria debitado mais R$ 100.
+
+É obrigatório porque, numa rede, **quem envia nunca sabe se a mensagem foi processada** quando a resposta não volta. Um timeout pode significar três coisas indistinguíveis: o pedido se perdeu, o participante caiu antes de aplicar, ou aplicou e a resposta se perdeu. A única reação segura é reenviar, e o próprio protocolo faz isso de propósito: o coordenador reentrega a decisão até receber confirmação, e um participante em dúvida pode receber a mesma decisão tanto pela consulta ao coordenador quanto pela reentrega. Repetição não é exceção, é parte do protocolo. Se repetir uma mensagem pudesse mover dinheiro duas vezes, o sistema teria de escolher entre perder decisões e duplicar valores.
+
+### Questão 3
+
+Porque, depois de votar SIM, o participante **não tem informação suficiente para decidir**. A decisão não depende só dele: o coordenador pode já ter recebido SIM de todos, decidido COMMIT e entregue a decisão ao outro participante, que aplicou o crédito. Do ponto de vista de quem está em dúvida, "o coordenador está demorando" é indistinguível de "o coordenador já decidiu COMMIT e a mensagem ainda não chegou".
+
+Se ele abortasse por timeout nesse cenário, liberaria a reserva enquanto o crédito já foi aplicado do outro lado. A atomicidade quebra: o dinheiro aparece no destino sem sair da origem. No código, o problema fica até escondido: com a participação já `ABORTADO`, um COMMIT que chegasse depois seria ignorado pelo `decidir`, que só aplica participações `PREPARADO`, e ainda responderia `{"ok": true}`. O coordenador registraria a transação como concluída, sem que ninguém percebesse a perda.
+
+O voto SIM tem justamente esse significado: abrir mão do direito de decidir sozinho. Antes de votar, o participante pode abortar à vontade, porque isso equivale a votar NAO. Depois, só resta perguntar. É o que o `resolver_em_duvida` faz: a cada 3 segundos consulta `/2pc/status/<txId>` no coordenador e só aplica uma decisão que venha dele.
+
+A execução real mostra esse custo. O `teste-1` foi preparado às 01:15:42 e ficou em dúvida até eu enviar o COMMIT à mão, às 01:18:11. Foram quase dois minutos e meio com R$ 100 travados, e os logs da agência 2 na evidência `participante-abort.png` mostram a consulta `GET /2pc/status/teste-1` repetida a cada 3 segundos, sempre sem resposta (a rota do coordenador só chega na Parte C). O `2PC_BLOQUEADA_AGUARDANDO_COORDENADOR` foi registrado uma única vez, mas a espera continuou. Esse é o **bloqueio do 2PC**, que o próprio roteiro assume como limitação: o protocolo troca disponibilidade por consistência, e protocolos como o 3PC e o Paxos existem para reduzir essa espera.
+
+### Questão 4
+
+Porque a fase 1 é só uma **pergunta**: a transação ainda pode abortar, e nenhum efeito visível deveria acontecer antes da decisão. Debitar logo teria três problemas:
+
+1. **Desfazer vira compensação.** Num ABORT, seria preciso devolver o dinheiro com um crédito de volta, que é o estorno da Saga do Sprint 2, com todas as falhas que ele pode ter no caminho. Com a reserva, abortar é só liberar o que estava travado: o saldo nunca mudou.
+2. **Estados intermediários ficam visíveis.** Um saldo debitado por uma transação que depois aborta seria visto pelo app, pelo extrato e por outras operações como se fosse definitivo.
+3. **O efeito acontece antes do compromisso.** O 2PC separa decidir de aplicar justamente para que nada mude enquanto ainda não se sabe o resultado.
+
+A reserva cria um meio-termo: o dinheiro continua na conta (`saldo`), mas não pode ser gasto por mais ninguém (`disponivel = saldo - reservado`). A evidência `participante-abort.png` mostra isso. Com o `teste-2` preparado, a conta tinha `saldo: 900`, `reservado: 200` e `disponivel: 700`. Depois do ABORT, voltou a `reservado: 0` e `disponivel: 900`, com o saldo parado em 900 o tempo todo.
+
+Sem a reserva, a fase 1 só verificaria o saldo, e duas transferências simultâneas quebrariam essa verificação. Com R$ 1.000 na conta, duas transferências de R$ 700 chegando quase juntas:
+
+1. A transação A pergunta "dá para debitar 700?". O saldo é 1.000, então o participante vota SIM.
+2. A transação B pergunta o mesmo. Nada mudou, o saldo continua 1.000, então ele vota SIM de novo.
+3. Os dois coordenadores decidem COMMIT, e o participante, preso às duas promessas, aplica as duas. A conta termina em **R$ -400**.
+
+É uma condição de corrida clássica, do tipo verificar e depois agir. Com a reserva, a primeira transação deixa o disponível em 300, e a segunda vota NAO por saldo insuficiente. No Flask há ainda um cuidado extra: como o servidor atende várias requisições em threads, a verificação e a reserva acontecem dentro do mesmo `estado.lock`, senão as duas threads poderiam verificar ao mesmo tempo antes de qualquer uma reservar. A reserva também vale fora do 2PC: o saque comum e a sincronização offline do app verificam o `saldo_disponivel`, então não conseguem gastar um dinheiro que já foi prometido a uma transferência.
