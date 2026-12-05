@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios from './clienteInterno.js';
 import * as config from '../config.js';
 
 const TIMEOUT_MS = 1000;
@@ -72,8 +72,14 @@ function criarServicoBully(idAgencia, relogio, registro) {
     }
 
     function receberCoordenador(liderId, vetorRecebido) {
-        liderAtual = liderId;
         const vetor = relogio.aoReceber(vetorRecebido);
+        if (liderId < idAgencia) {
+            registro.registrar('LIDER_MENOR_REJEITADO', vetor, { liderId, agencia: idAgencia });
+            iniciarEleicao();
+            return;
+        }
+
+        liderAtual = liderId;
         registro.registrar('LIDER_ANUNCIADO', vetor, { liderId, agencia: idAgencia });
     }
 
