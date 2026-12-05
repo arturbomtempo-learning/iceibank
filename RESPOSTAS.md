@@ -1002,3 +1002,53 @@ agencia-2-1 | [Vetor [75,82,78]] 2PC_CONCLUIDA {'txId': 'f996aa02-...', 'decisao
 - **Mensagem do 503 no cenário 4.** Ela diz que nada foi aplicado quando, na verdade, o resultado é desconhecido para quem respondeu.
 - **Relógio vetorial reiniciado.** O relógio fica só em memória. Por isso, depois de reiniciar, a agência volta com o próprio componente zerado: a líder registrou `2PC_ABORTO_PRESUMIDO` com `[0,0,1]`, e a agência 1 registrou `2PC_RESOLVIDA_POR_CONSULTA` com `[0,3,0]`, embora já tivessem eventos anteriores com valores maiores. O componente se recupera na primeira mensagem recebida, por causa do máximo elemento a elemento (a líder voltou a `[42,36,78]`), mas os eventos registrados antes disso aparecem como se não fossem causalmente posteriores aos anteriores à queda. Persistir o vetor junto com o estado durável resolveria.
 - **Linhas de log concatenadas.** No cenário 4, dois `2PC_DECISAO_ENVIADA` aparecem colados na mesma linha. As entregas rodam em threads paralelas e escrevem no stdout ao mesmo tempo. É só um efeito visual do log, sem impacto no protocolo.
+
+### Questão 1
+
+Porque o voto SIM é uma **promessa de obedecer à decisão**, não uma decisão. Ao votar SIM, o participante diz "consigo aplicar, se mandarem", e o protocolo continua permitindo qualquer uma das duas decisões. Só o coordenador decide, e ABORT é sempre uma decisão válida: ele pode escolhê-la mesmo com todos os votos SIM. O único caso que geraria inconsistência seria o coordenador decidir COMMIT sem ter o SIM de todos, e isso não acontece, porque um voto que não chegou conta como NAO.
+
+Quem vence, portanto, é o **coordenador**. A decisão dele está gravada em disco e nunca muda. No cenário 2, a agência 1 gravou `PREPARADO` e caiu antes de responder. A líder registrou `2PC_VOTO_TIMEOUT` e `2PC_DECISAO_ABORT`, e a agência 0 liberou a reserva do débito. A promessa da agência 1 ficou "sobrando", mas promessa sem COMMIT não move dinheiro: no crédito, ela nem reserva nada.
+
+O participante fica sabendo da decisão por um de dois caminhos, o que chegar primeiro:
+
+- **Consulta.** Ao reiniciar, o `resolver_em_duvida` encontra a participação `PREPARADO` e pergunta ao coordenador em `/2pc/status/<txId>`. Foi o que aconteceu: `2PC_RESOLVIDA_POR_CONSULTA` com `'decisao': 'ABORT'`, no vetor `[0,3,0]`, seguido de `2PC_ABORT_APLICADO`.
+- **Reentrega.** O coordenador continua enviando o ABORT a cada 3 segundos até receber confirmação. A confirmação chegou logo depois, e a transação terminou com `2PC_CONCLUIDA`.
+
+Como o `decidir` é idempotente, receber a decisão pelos dois caminhos não causa nada além da primeira aplicação.
+
+### Questão 2
+
+É uma falha de **disponibilidade (liveness)**, não de segurança (safety).
+
+- **Safety** é a garantia de que nada de ruim acontece. No 2PC, isso significa que nenhum participante aplica uma decisão diferente dos outros e que nenhum dinheiro é criado ou destruído. No cenário 5, isso se manteve o tempo todo: a soma voltou a 1800, nenhuma agência aplicou nada por conta própria, e o saque de 300 foi recusado justamente para proteger o valor em dúvida.
+- **Liveness** é a garantia de que algo bom acaba acontecendo. É isso que falhou: enquanto a líder esteve fora, a transação não andou, e os R$ 500 ficaram reservados (`reservado 500 | disponivel 100`), com as duas agências em `2PC_BLOQUEADA_AGUARDANDO_COORDENADOR`.
+
+O bloqueio é a consequência direta de o protocolo **escolher safety**. O participante poderia destravar o dinheiro por conta própria, mas, como explicado na Parte B, isso arriscaria contradizer um COMMIT que o coordenador já tivesse decidido. Ele prefere esperar a errar. O cenário mostra o custo: a transação só terminou quando a líder voltou. Se ela nunca voltasse (por exemplo, com o volume perdido), o dinheiro ficaria travado para sempre, que é o caso extremo de perda de liveness. Protocolos como o 3PC e o Paxos Commit existem justamente para reduzir essa espera, sem abrir mão da safety.
+
+### Questão 3
+
+Do jeito que está, **não é aceitável**, mas o problema não é o resultado: é a informação dada ao cliente. Em sistemas distribuídos, um timeout é ambíguo por natureza, e "o cliente recebeu erro e a operação foi concluída depois" sempre vai poder acontecer. O que um banco não pode é **mentir sobre o resultado**. A resposta do cenário 4 diz "Nada foi aplicado; tente novamente.", mas a conta 0 foi de 700 para 600. Um cliente que obedecesse transferiria duas vezes. O correto seria responder que o resultado é **desconhecido** e orientar a consulta antes de tentar de novo.
+
+Para o cliente descobrir o resultado real, a API poderia oferecer:
+
+1. **Identificador da transação desde o início.** Hoje o `txId` é gerado pela líder. Quando a líder cai, a agência que encaminhou responde 503 sem nenhum identificador, e o cliente não tem o que consultar. Se a agência que recebe o pedido gerasse o `txId` (ou aceitasse uma chave enviada pelo cliente) e o devolvesse mesmo no 503, o cliente poderia acompanhar a transação.
+2. **Rota de consulta pública.** Algo como `GET /transferencias/<txId>`, autenticada pelo JWT, que consultaria internamente o `/2pc/status` da coordenadora e responderia `EM_ANDAMENTO`, `COMMIT` ou `ABORT`.
+3. **Idempotência na requisição.** Um cabeçalho `Idempotency-Key`: se o cliente repetir a mesma transferência com a mesma chave, a líder devolve o resultado da original em vez de criar outra. Isso elimina o risco do pagamento em dobro.
+4. **Comprovante.** É o que a Parte F cria: um comprovante consultável por `txId`, gerado a partir da decisão publicada. Ele é a prova definitiva do resultado, independente da resposta HTTP que se perdeu. O extrato da conta também já mostra a operação, mas sem a garantia de um documento.
+
+### Questão 4
+
+Ninguém, até a líder antiga voltar. O código **não cobre** a resolução por outra agência.
+
+O que acontece hoje:
+
+- **O Bully elege outra líder.** Se a agência 2 cai, o heartbeat detecta e as agências 0 e 1 elegem a agência 1. As **novas** transferências passam a ser coordenadas por ela normalmente.
+- **As transações antigas ficam com a agência 2.** A coordenação delas (`estado.coordenacoes`) está gravada só no volume `dados-2`, que a nova líder não acessa. Os participantes em dúvida consultam `participacao["coordenador"]`, que continua sendo a agência 2, e não a líder atual. Foi o que aconteceu no cenário 5: os logs mostram `2PC_BLOQUEADA_AGUARDANDO_COORDENADOR` com `'coordenador': 2`.
+- **Isso é intencional, e correto.** Se os participantes perguntassem à nova líder, ela não conheceria a transação, e o `status_de` responderia ABORT por aborto presumido, mesmo que a líder antiga tivesse decidido COMMIT antes de cair, como no cenário 4. Uma parte desfaria o que a outra já aplicou. Esperar pela coordenadora original é a única opção segura com o estado que existe.
+- **A resolução vem com a volta da agência 2.** Quando ela reinicia, o `recuperar()` presume ABORT para o que estava em `PREPARANDO`, e a reentrega e o `/2pc/status` resolvem o que estava `DECIDIDA`. Nenhuma dessas rotinas depende de ela ser a líder: funcionam mesmo que o Bully não a tivesse reeleito. Na prática, ela é reeleita, por ter o maior id.
+
+O que faltaria para outra agência assumir:
+
+1. **Decisão replicada.** O coordenador gravaria a decisão em mais de uma agência (ou num armazenamento compartilhado, como um banco ou o S3 da Parte F) antes de comunicá-la. Assim, a nova líder poderia ler o log da antiga e responder o `/2pc/status` por ela.
+2. **Protocolo de terminação cooperativa.** Um participante em dúvida perguntaria aos **outros participantes**. Se algum já aplicou COMMIT ou ABORT, ou votou NAO, a decisão é conhecida ou segura. Esse protocolo só não resolve o caso em que todos votaram SIM e ninguém recebeu a decisão, que é o bloqueio intrínseco do 2PC.
+3. **Consenso na decisão.** Protocolos como o Paxos Commit registram a decisão num grupo de réplicas por maioria. Com isso, a queda de uma única agência não bloqueia mais a transação.
