@@ -78,6 +78,10 @@ def decidir():
     return jsonify(resultado), 409 if "erro" in resultado else 200
 
 
+def consultar_status(tx_id):
+    return jsonify(current_app.config["COORDENADOR"].status_de(tx_id))
+
+
 def listar_transacoes():
     estado = current_app.config["ESTADO"]
 

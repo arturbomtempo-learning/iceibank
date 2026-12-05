@@ -7,11 +7,10 @@ from flask_cors import CORS
 from werkzeug.serving import make_server
 
 import config
-from controllers import transferencias_controller
 from routes import rotas
 from services.armazenamento import EstadoDuravel
 from services.bully_service import ServicoBully
-from services.mensageria import assinar
+from services.coordenador import Coordenador
 from services.participante import Participante
 from services.registro_eventos import RegistroEventos
 from services.relogio_vetorial import RelogioVetorial
@@ -34,27 +33,12 @@ def criar_app(id_agencia):
     app.config["PARTICIPANTE"] = Participante(
         id_agencia, app.config["RELOGIO"], app.config["REGISTRO"], app.config["ESTADO"]
     )
+    app.config["COORDENADOR"] = Coordenador(
+        id_agencia, app.config["RELOGIO"], app.config["REGISTRO"], app.config["ESTADO"]
+    )
+    app.config["COORDENADOR"].recuperar()
 
     app.register_blueprint(rotas)
-
-    assinar(
-        id_agencia,
-        {
-            "creditar": lambda mensagem: transferencias_controller.aplicar_credito_remoto(
-                app.config["ESTADO"],
-                app.config["RELOGIO"],
-                app.config["REGISTRO"],
-                mensagem,
-                id_agencia,
-            ),
-            "confirmacao": lambda mensagem: transferencias_controller.aplicar_confirmacao(
-                app.config["ESTADO"],
-                app.config["RELOGIO"],
-                app.config["REGISTRO"],
-                mensagem,
-            ),
-        },
-    )
 
     return app
 
@@ -81,6 +65,7 @@ if __name__ == "__main__":
     print(f"[Agência {id_agencia}] ouvindo na porta {porta}", flush=True)
 
     app.config["PARTICIPANTE"].iniciar_resolucao()
+    app.config["COORDENADOR"].iniciar_reentrega()
     app.config["BULLY"].iniciar_eleicao_em_segundo_plano()
     app.config["BULLY"].iniciar_heartbeat()
 
