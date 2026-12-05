@@ -885,3 +885,120 @@ Os custos são:
 - **Ponto central.** Todas as transferências passam pelo líder, que vira gargalo e depende da eleição do Bully para ser substituído.
 
 Em resumo, o 2PC troca disponibilidade e desempenho por consistência. Para um banco, é a troca correta: é melhor recusar uma transferência do que perder ou criar dinheiro.
+
+## Parte D - Testes de falha
+
+Os cinco cenários rodaram no Docker Compose, em 05/12/2026, entre 17:19 e 17:37. A falha foi ativada com `FALHA_2PC_<id>`, e o `restart: on-failure` reiniciou a agência derrubada. Antes e depois de cada cenário, a função `contas` consultou as contas 0, 1 e 2 (uma em cada agência) e somou os saldos. O invariante verificado em todos eles é: **a soma dos saldos continua 1800 e nenhuma conta termina com `reservado` maior que zero**.
+
+| Cenário | Falha | Resposta ao cliente | Decisão final | Soma final | Reservas presas |
+|---|---|---|---|---|---|
+| 1 | agência 1 parada antes da transferência | 422 | ABORT | 1800 | nenhuma |
+| 2 | `participante-apos-votar` na agência 1 | 422 | ABORT | 1800 | nenhuma |
+| 3 | `coordenador-antes-de-decidir` na líder 2 | 503 | ABORT presumido | 1800 | nenhuma |
+| 4 | `coordenador-apos-decidir` na líder 2 | 503 | COMMIT | 1800 | nenhuma |
+| 5 | `coordenador-antes-de-decidir` sem reinício | 503 | ABORT presumido, após o bloqueio | 1800 | nenhuma ao final |
+
+### Cenário 1 - Participante fora do ar na fase 1
+
+**O que foi feito:** com saldos 700, 800 e 300, parei a agência 1 (`docker compose stop agencia-1`) e transferi 100 da conta 0 para a conta 1. Depois subi a agência 1 de novo. Evidência: `falha-timeout.png`, às 17:19:46.
+
+**O que era esperado:** ABORT por timeout, com a reserva da conta 0 liberada.
+
+**O que foi observado:** a resposta foi `HTTP 422` com `"motivos":["Agência não respondeu a tempo."]` e `"pendentesDeConfirmacao":[1]`. A conta 0 ficou com `reservado 0` logo em seguida. Enquanto a agência 1 estava fora, a líder tentou reentregar o ABORT a cada 3 segundos. Quando ela voltou, a entrega foi confirmada e a transação foi concluída:
+
+```
+agencia-2-1 | [Vetor [12,2,47]] 2PC_DECISAO_ENVIADA {'txId': 'bf6a0ad7-...', 'para': 1, 'decisao': 'ABORT'}
+agencia-2-1 | [Vetor [12,2,53]] 2PC_DECISAO_ENVIADA {'txId': 'bf6a0ad7-...', 'para': 1, 'decisao': 'ABORT'}
+agencia-2-1 | [Vetor [12,5,55]] 2PC_CONCLUIDA {'txId': 'bf6a0ad7-...', 'decisao': 'ABORT'}
+```
+
+**Invariante:** respeitado. Os saldos finais foram 700, 800 e 300, com soma 1800 e nenhuma reserva. Com a agência 1 fora, a soma aparecia como 1000 só porque a conta 1 não podia ser consultada.
+
+### Cenário 2 - Participante cai depois de votar
+
+**O que foi feito:** ativei `FALHA_2PC_1=participante-apos-votar` e transferi 100 da conta 0 para a conta 1. Evidência: `falha-participante.png`, às 17:24:29.
+
+**O que era esperado:** a agência 1 grava a promessa e cai antes de responder. O coordenador conta a falta do voto como NAO e decide ABORT. Quando a agência 1 volta, ela está em dúvida, consulta o coordenador e aplica o ABORT.
+
+**O que foi observado:** exatamente isso. A resposta foi `HTTP 422`, e a agência 1 resolveu a dúvida pela consulta assim que reiniciou:
+
+```
+agencia-1-1 | [Vetor [12,8,63]] 2PC_VOTO_SIM {'txId': '05ef293c-...', 'operacao': {'tipo': 'CREDITO', 'idConta': 1, 'valor': 100}}
+agencia-1-1 | [FALHA INJETADA] participante-apos-votar: derrubando a agência 1 agora
+agencia-2-1 | [Vetor [17,5,65]] 2PC_VOTO_TIMEOUT {'txId': '05ef293c-...', 'agencia': 1}
+agencia-2-1 | [Vetor [17,5,66]] 2PC_DECISAO_ABORT {'txId': '05ef293c-...'}
+agencia-0-1 | [Vetor [19,5,67]] 2PC_ABORT_APLICADO {'txId': '05ef293c-...', 'tipo': 'DEBITO', 'valor': 100}
+agencia-1-1 | [Vetor [0,3,0]] 2PC_RESOLVIDA_POR_CONSULTA {'txId': '05ef293c-...', 'decisao': 'ABORT'}
+agencia-1-1 | [Vetor [0,4,0]] 2PC_ABORT_APLICADO {'txId': '05ef293c-...', 'tipo': 'CREDITO', 'valor': 100}
+agencia-2-1 | [Vetor [20,8,77]] 2PC_CONCLUIDA {'txId': '05ef293c-...', 'decisao': 'ABORT'}
+```
+
+**Invariante:** respeitado. Os saldos ficaram 700, 800 e 300, com soma 1800 e nenhuma reserva.
+
+### Cenário 3 - Coordenador cai antes de decidir
+
+**O que foi feito:** ativei `FALHA_2PC_2=coordenador-antes-de-decidir` na líder e transferi 100 da conta 0 para a conta 1. Evidência: `falha-coordenador.png`, às 17:27:34.
+
+**O que era esperado:** os dois participantes votam SIM e ficam em dúvida. A líder reinicia, aplica o aborto presumido no `recuperar()`, e os participantes recebem ABORT e liberam as reservas.
+
+**O que foi observado:** o cliente recebeu `HTTP 503`. A líder voltou tão rápido que a `contas` feita logo depois da transferência já mostrava `reservado 0`:
+
+```
+agencia-0-1 | [Vetor [30,19,75]] 2PC_VOTO_SIM {'txId': 'b208374f-...', 'operacao': {'tipo': 'DEBITO', 'idConta': 0, 'valor': 100}}
+agencia-1-1 | [Vetor [24,23,75]] 2PC_VOTO_SIM {'txId': 'b208374f-...', 'operacao': {'tipo': 'CREDITO', 'idConta': 1, 'valor': 100}}
+agencia-2-1 | [FALHA INJETADA] coordenador-antes-de-decidir: derrubando a agência 2 agora
+agencia-2-1 | [Vetor [0,0,1]] 2PC_ABORTO_PRESUMIDO {'txId': 'b208374f-...'}
+agencia-0-1 | [Vetor [38,29,75]] 2PC_RESOLVIDA_POR_CONSULTA {'txId': 'b208374f-...', 'decisao': 'ABORT'}
+agencia-0-1 | [Vetor [39,29,75]] 2PC_ABORT_APLICADO {'txId': 'b208374f-...', 'tipo': 'DEBITO', 'valor': 100}
+agencia-1-1 | [Vetor [34,33,75]] 2PC_ABORT_APLICADO {'txId': 'b208374f-...', 'tipo': 'CREDITO', 'valor': 100}
+agencia-2-1 | [Vetor [42,36,78]] 2PC_CONCLUIDA {'txId': 'b208374f-...', 'decisao': 'ABORT'}
+```
+
+**Invariante:** respeitado. Os saldos ficaram 700, 800 e 300, com soma 1800 e nenhuma reserva.
+
+### Cenário 4 - Coordenador cai depois de decidir COMMIT
+
+**O que foi feito:** ativei `FALHA_2PC_2=coordenador-apos-decidir` e transferi 100 da conta 0 para a conta 1. Evidência: `falha-coordenador-apos-decidir.png`, às 17:30:38.
+
+**O que era esperado:** a decisão COMMIT já estava no disco, então, ao reiniciar, a líder a entrega e a transferência se completa, mesmo com o cliente recebendo erro.
+
+**O que foi observado:** o cliente recebeu `HTTP 503` com **"Coordenador indisponível. Nada foi aplicado; tente novamente."**, mas a transferência aconteceu. A conta 0 foi de 700 para 600 e a conta 1 de 800 para 900. Os participantes obtiveram a decisão pela consulta, e a reentrega da líder confirmou depois:
+
+```
+agencia-2-1 | [Vetor [52,52,78]] 2PC_DECISAO_COMMIT {'txId': '97f9e7de-...'}
+agencia-2-1 | [FALHA INJETADA] coordenador-apos-decidir: derrubando a agência 2 agora
+agencia-1-1 | [Vetor [45,53,75]] 2PC_BLOQUEADA_AGUARDANDO_COORDENADOR {'txId': '97f9e7de-...', 'coordenador': 2}
+agencia-0-1 | [Vetor [54,46,75]] 2PC_RESOLVIDA_POR_CONSULTA {'txId': '97f9e7de-...', 'decisao': 'COMMIT'}
+agencia-0-1 | [Vetor [55,46,75]] 2PC_COMMIT_APLICADO {'txId': '97f9e7de-...', 'tipo': 'DEBITO', 'valor': 100}
+agencia-1-1 | [Vetor [45,56,75]] 2PC_COMMIT_APLICADO {'txId': '97f9e7de-...', 'tipo': 'CREDITO', 'valor': 100}
+agencia-2-1 | [Vetor [58,59,78]] 2PC_CONCLUIDA {'txId': '97f9e7de-...', 'decisao': 'COMMIT'}
+```
+
+**Invariante:** respeitado. Os saldos ficaram 600, 900 e 300, com soma 1800 e nenhuma reserva. A mensagem do 503 é que está errada: ela afirma algo que a agência que encaminhou não tem como saber. O texto veio do roteiro e foi mantido, mas o correto seria algo como "não foi possível confirmar o resultado; consulte o extrato antes de tentar de novo". Se o cliente seguir o conselho e repetir a operação, transfere duas vezes.
+
+### Cenário 5 - O bloqueio do 2PC
+
+**O que foi feito:** repeti o cenário 3 com uma transferência de 500, mas desativei o reinício automático da líder antes (`docker update --restart=no iceibank-agencia-2-1`). Isso foi mais confiável que tentar um `docker compose stop` a tempo, porque o `restart: on-failure` reinicia o container em menos de um segundo. Depois de observar o bloqueio, subi a líder com `docker compose start agencia-2`. Evidência: `bloqueio.png`, às 17:34:59.
+
+**O que era esperado:** os participantes ficam bloqueados com o dinheiro reservado, um saque desse valor é recusado, e tudo se resolve quando a líder volta.
+
+**O que foi observado:** as duas agências registraram o bloqueio. A conta 0 ficou com `saldo 600 | reservado 500 | disponivel 100`, e um saque de 300 foi recusado com "Saldo insuficiente.", mesmo com saldo 600. Quando a líder voltou, o aborto presumido liberou tudo:
+
+```
+agencia-2-1 | [FALHA INJETADA] coordenador-antes-de-decidir: derrubando a agência 2 agora
+agencia-0-1 | [Vetor [63,46,75]] 2PC_BLOQUEADA_AGUARDANDO_COORDENADOR {'txId': 'f996aa02-...', 'coordenador': 2}
+agencia-1-1 | [Vetor [45,64,75]] 2PC_BLOQUEADA_AGUARDANDO_COORDENADOR {'txId': 'f996aa02-...', 'coordenador': 2}
+agencia-2-1 | [Vetor [0,0,1]] 2PC_ABORTO_PRESUMIDO {'txId': 'f996aa02-...'}
+agencia-0-1 | [Vetor [72,74,75]] 2PC_ABORT_APLICADO {'txId': 'f996aa02-...', 'tipo': 'DEBITO', 'valor': 500}
+agencia-1-1 | [Vetor [66,79,75]] 2PC_ABORT_APLICADO {'txId': 'f996aa02-...', 'tipo': 'CREDITO', 'valor': 500}
+agencia-2-1 | [Vetor [75,82,78]] 2PC_CONCLUIDA {'txId': 'f996aa02-...', 'decisao': 'ABORT'}
+```
+
+**Invariante:** respeitado ao final, com saldos 600, 900 e 300, soma 1800 e nenhuma reserva. Durante o bloqueio, a reserva de 500 ficou presa pelo tempo em que a líder esteve fora, que é exatamente o defeito do 2PC que o cenário quer mostrar. A soma de 1500 nesse intervalo só reflete a conta 2, que não podia ser consultada.
+
+### Divergências encontradas
+
+- **Código do saque recusado.** O roteiro espera `422` no saque recusado, mas o Flask responde `HTTP 400`, porque o `contas_controller.py` manteve o código usado desde os sprints anteriores para saldo insuficiente. O comportamento está correto (o saque é recusado porque o `saldo_disponivel` desconta a reserva); só o código HTTP difere do roteiro e do Express.
+- **Mensagem do 503 no cenário 4.** Ela diz que nada foi aplicado quando, na verdade, o resultado é desconhecido para quem respondeu.
+- **Relógio vetorial reiniciado.** O relógio fica só em memória. Por isso, depois de reiniciar, a agência volta com o próprio componente zerado: a líder registrou `2PC_ABORTO_PRESUMIDO` com `[0,0,1]`, e a agência 1 registrou `2PC_RESOLVIDA_POR_CONSULTA` com `[0,3,0]`, embora já tivessem eventos anteriores com valores maiores. O componente se recupera na primeira mensagem recebida, por causa do máximo elemento a elemento (a líder voltou a `[42,36,78]`), mas os eventos registrados antes disso aparecem como se não fossem causalmente posteriores aos anteriores à queda. Persistir o vetor junto com o estado durável resolveria.
+- **Linhas de log concatenadas.** No cenário 4, dois `2PC_DECISAO_ENVIADA` aparecem colados na mesma linha. As entregas rodam em threads paralelas e escrevem no stdout ao mesmo tempo. É só um efeito visual do log, sem impacto no protocolo.
