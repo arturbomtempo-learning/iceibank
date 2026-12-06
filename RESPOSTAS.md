@@ -1052,3 +1052,59 @@ O que faltaria para outra agência assumir:
 1. **Decisão replicada.** O coordenador gravaria a decisão em mais de uma agência (ou num armazenamento compartilhado, como um banco ou o S3 da Parte F) antes de comunicá-la. Assim, a nova líder poderia ler o log da antiga e responder o `/2pc/status` por ela.
 2. **Protocolo de terminação cooperativa.** Um participante em dúvida perguntaria aos **outros participantes**. Se algum já aplicou COMMIT ou ABORT, ou votou NAO, a decisão é conhecida ou segura. Esse protocolo só não resolve o caso em que todos votaram SIM e ninguém recebeu a decisão, que é o bloqueio intrínseco do 2PC.
 3. **Consenso na decisão.** Protocolos como o Paxos Commit registram a decisão num grupo de réplicas por maioria. Com isso, a queda de uma única agência não bloqueia mais a transação.
+
+## Parte E - Observabilidade das transações
+
+O script do roteiro (`transacoes.js`) foi portado para o backend Flask como `agencia/transacoes.py`. Ele consulta `GET /2pc/transacoes` em cada agência com o `x-token-interno` e lista as coordenações e participações que cada uma conhece. Com as agências no Docker, roda com `PORTA_BASE=4000 .venv/bin/python transacoes.py`, e o token interno vem do `agencia/.env`.
+
+**Depois de uma transferência bem-sucedida** (`transacoes-js-commit.png`, 05/12/2026 às 18:57:04): a transação `8593f7e4` aparece nas três agências, cada uma com o seu papel:
+
+```
+=== Agência 0 ===  [participante] 8593f7e4  DEBITO conta 0 valor 100  estado=COMMITADO
+=== Agência 1 ===  [participante] 8593f7e4  CREDITO conta 1 valor 100  estado=COMMITADO
+=== Agência 2 ===  [coordenador] 8593f7e4  estado=CONCLUIDA  decisao=COMMIT
+```
+
+O coordenador é a **agência 2**, a líder eleita pelo Bully: só ela tem linhas `[coordenador]`. As agências 0 e 1 aparecem apenas como participantes, porque guardam as contas de origem e de destino. Os estados finais são `CONCLUIDA` no coordenador (decisão tomada e confirmada por todos) e `COMMITADO` nos participantes. O histórico também mostra os estados `ABORTADO` dos testes anteriores. Dois casos chamam atenção:
+
+- **`f289698e`:** aparece duas vezes na agência 0, como `DEBITO` e como `CREDITO conta 99`, porque a conta 99 pertence à agência 0.
+- **`bf6a0ad7`:** não aparece na agência 1, que estava parada no cenário 1 e nunca recebeu o `preparar`.
+
+**Durante o bloqueio** (`transacoes-js.png`, 06/12/2026 às 01:38:58): com a líder derrubada por `coordenador-antes-de-decidir` e sem reinício automático, a transferência de 200 respondeu `HTTP 503`, e o script mostrou:
+
+```
+=== Agência 0 ===  [participante] 1cddfa51  DEBITO conta 0 valor 200  estado=PREPARADO
+=== Agência 1 ===  [participante] 1cddfa51  CREDITO conta 1 valor 200  estado=PREPARADO
+=== Agência 2 ===  fora do ar
+```
+
+Os participantes estão em **`PREPARADO`**: votaram SIM, gravaram a promessa e aguardam a decisão. Por isso, a conta 0 mostrava `reservado 200 | disponivel 300`. O coordenador **não pode ser observado**. No disco dele, a transação está em `PREPARANDO`, porque caiu antes de gravar a decisão, mas isso só fica visível quando ele volta. Depois do `docker compose start agencia-2` (`transacoes-js-apos-bloqueio.png`, 01:40:37), a mesma `1cddfa51` passou a aparecer como `CONCLUIDA ABORT` na agência 2 e `ABORTADO` nas agências 0 e 1. O aborto presumido do `recuperar()` funcionou, com saldos 500, 1000 e 300, soma 1800 e nenhuma reserva.
+
+### Questão 1
+
+Sim, é um problema. Hoje, `coordenacoes` e `participacoes` guardam todas as transações para sempre, e o custo cresce com o histórico:
+
+- **Escrita mais cara a cada transação.** O `EstadoDuravel` regrava o arquivo inteiro, com `fsync`, a cada mudança. Cada transação nova deixa todas as seguintes mais lentas.
+- **Memória e respostas maiores.** Todo o estado fica em memória, e o `/2pc/transacoes` (e este script) devolve a lista completa. Com só 12 transferências de teste, a saída já ocupa uma tela inteira.
+- **Varreduras mais longas.** A reentrega e a resolução em dúvida filtram a coleção inteira a cada 3 segundos.
+
+A política que eu proporia:
+
+1. **Coordenador:** só pode esquecer uma transação **em `CONCLUIDA`**, isto é, depois que todos os participantes confirmaram a decisão, e ainda assim após um prazo de retenção (por exemplo, alguns dias). Aqui está o cuidado com o aborto presumido: para o `status_de`, transação desconhecida significa ABORT. Se o coordenador apagasse uma transação COMMIT que algum participante ainda não aplicou, esse participante perguntaria, receberia ABORT por presunção e desfaria a parte dele, enquanto o outro já teria aplicado o COMMIT. Por isso, transações em `PREPARANDO` ou `DECIDIDA` nunca podem ser removidas. Depois que todos confirmaram, ninguém mais vai perguntar, e esquecer passa a ser seguro.
+2. **Participante:** só pode remover participações em estado final (`COMMITADO` ou `ABORTADO`), nunca em `PREPARADO`, porque a promessa precisa sobreviver até a decisão. O prazo de retenção também deve ser maior que o tempo máximo de uma reentrega atrasada. Assim, um `preparar` ou `decidir` duplicado ainda encontra o registro e é tratado de forma idempotente, em vez de virar uma reserva nova.
+3. **Arquivar, não apagar.** Num banco, o histórico tem valor de auditoria. O que sai do estado ativo deveria ir para um armazenamento de arquivo (como o comprovante no S3 da Parte F), mantendo o estado de trabalho pequeno sem perder a prova do que aconteceu.
+
+### Questão 2
+
+O horário de parede só diz **quando** cada agência registrou um evento, segundo o próprio relógio. O vetor diz **o que cada agência sabia** naquele momento. Numa falha do 2PC, a pergunta importante quase sempre é a segunda: "o coordenador decidiu já sabendo do voto?" ou "o participante aplicou antes ou depois da decisão?".
+
+O cenário 2 da Parte D mostra isso com os vetores reais:
+
+```
+agencia-1-1 | [Vetor [12,8,63]] 2PC_VOTO_SIM       {'txId': '05ef293c-...'}
+agencia-2-1 | [Vetor [17,5,66]] 2PC_DECISAO_ABORT  {'txId': '05ef293c-...'}
+```
+
+O componente da agência 1 no vetor da decisão é **5**, menor que o **8** do voto. Isso prova que a decisão ABORT foi tomada **sem conhecimento** do voto SIM: os dois eventos são concorrentes, o voto nunca chegou ao coordenador. Pelo horário de parede, o voto aparece antes da decisão, e quem lesse o log poderia concluir, erradamente, que o coordenador recebeu SIM e mesmo assim abortou, o que seria um defeito grave. O vetor mostra que não houve defeito: a mensagem se perdeu na queda.
+
+O vetor também protege contra **relógios dessincronizados**. Aqui as três agências rodam na mesma máquina e compartilham o relógio, mas em servidores separados uma diferença de poucos milissegundos bastaria para o log mostrar um `2PC_COMMIT_APLICADO` "antes" do `2PC_DECISAO_COMMIT` que o causou. Com o vetor, a relação de causa e efeito vem das mensagens trocadas e não depende de relógio nenhum. A ressalva, registrada na Parte D, é que o vetor também não é persistido: depois de uma queda, a agência recomeça com o próprio componente zerado até receber a primeira mensagem.
