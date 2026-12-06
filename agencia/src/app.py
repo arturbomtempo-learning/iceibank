@@ -11,6 +11,7 @@ from routes import rotas
 from services.armazenamento import EstadoDuravel
 from services.bully_service import ServicoBully
 from services.coordenador import Coordenador
+from services.eventos_nuvem import EventosNuvem
 from services.participante import Participante
 from services.registro_eventos import RegistroEventos
 from services.relogio_vetorial import RelogioVetorial
@@ -34,7 +35,11 @@ def criar_app(id_agencia):
         id_agencia, app.config["RELOGIO"], app.config["REGISTRO"], app.config["ESTADO"]
     )
     app.config["COORDENADOR"] = Coordenador(
-        id_agencia, app.config["RELOGIO"], app.config["REGISTRO"], app.config["ESTADO"]
+        id_agencia,
+        app.config["RELOGIO"],
+        app.config["REGISTRO"],
+        app.config["ESTADO"],
+        EventosNuvem(id_agencia, app.config["RELOGIO"], app.config["REGISTRO"]),
     )
     app.config["COORDENADOR"].recuperar()
 

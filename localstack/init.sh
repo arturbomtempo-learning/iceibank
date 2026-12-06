@@ -37,4 +37,34 @@ awslocal lambda create-event-source-mapping \
   --batch-size 5 \
   --function-response-types ReportBatchItemFailures
 
-echo "Pronto."
+echo "Criando a função consultar-comprovante e o API Gateway..."
+awslocal lambda create-function \
+  --function-name consultar-comprovante \
+  --runtime python3.12 \
+  --handler index.handler \
+  --role arn:aws:iam::$CONTA:role/lambda-role \
+  --zip-file fileb:///serverless/consultar-comprovante.zip \
+  --environment "Variables={BUCKET=iceibank-comprovantes,TABELA=comprovantes}"
+awslocal lambda wait function-active-v2 --function-name consultar-comprovante
+
+API_ID=$(awslocal apigateway create-rest-api --name iceibank-comprovantes --query id --output text)
+RAIZ_ID=$(awslocal apigateway get-resources --rest-api-id $API_ID --query 'items[?path==`/`].id' --output text)
+COMPROVANTES_ID=$(awslocal apigateway create-resource --rest-api-id $API_ID --parent-id $RAIZ_ID --path-part comprovantes --query id --output text)
+TXID_ID=$(awslocal apigateway create-resource --rest-api-id $API_ID --parent-id $COMPROVANTES_ID --path-part '{txId}' --query id --output text)
+awslocal apigateway put-method \
+  --rest-api-id $API_ID \
+  --resource-id $TXID_ID \
+  --http-method GET \
+  --authorization-type NONE \
+  --request-parameters method.request.path.txId=true
+awslocal apigateway put-integration \
+  --rest-api-id $API_ID \
+  --resource-id $TXID_ID \
+  --http-method GET \
+  --type AWS_PROXY \
+  --integration-http-method POST \
+  --uri arn:aws:apigateway:$REGIAO:lambda:path/2015-03-31/functions/arn:aws:lambda:$REGIAO:$CONTA:function:consultar-comprovante/invocations
+awslocal apigateway create-deployment --rest-api-id $API_ID --stage-name prod
+
+echo "Pronto. API de comprovantes:"
+echo "http://localhost:4566/restapis/$API_ID/prod/_user_request_/comprovantes/{txId}"
