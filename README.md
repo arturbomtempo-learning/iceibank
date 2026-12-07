@@ -122,21 +122,21 @@ A pasta [`presentations/`](presentations/) reúne o material das apresentações
 ```
 presentations/
 ├── sprint-2-and-3/
-│   ├── slides.html     # Slides das Sprints 2 e 3
+│   ├── index.html      # Slides das Sprints 2 e 3
 │   └── demo.mp4        # Demonstração no web e no app (1min59)
 └── sprint-4/
-    ├── slides.html     # Slides do Sprint 4
+    ├── index.html      # Slides do Sprint 4
     └── demo.mp4        # Demonstração no terminal (2min17)
 ```
 
-Para apresentar, basta abrir o `slides.html` da pasta no navegador, sem servidor nem instalação. Os atalhos são os mesmos nas duas: as setas ou a barra de espaço trocam os slides, **N** mostra as notas de fala de cada slide, **T** liga o cronômetro e **F** coloca em tela cheia. O vídeo começa sozinho ao chegar no slide de demonstração e pausa ao sair dele.
+Para apresentar, basta abrir o `index.html` da pasta no navegador, sem servidor nem instalação. Os atalhos são os mesmos nas duas: as setas ou a barra de espaço trocam os slides, **N** mostra as notas de fala de cada slide, **T** liga o cronômetro e **F** coloca em tela cheia. O vídeo começa sozinho ao chegar no slide de demonstração e pausa ao sair dele.
 
 **Sprints 2 e 3.** Apresentação de 3 minutos, em [`sprint-2-and-3/`](presentations/sprint-2-and-3/):
 
-| Arquivo                                                   | Conteúdo                                                                                                             |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| [`slides.html`](presentations/sprint-2-and-3/slides.html) | Os slides, com capa, sumário, o que é o projeto, decisões de design, Sprint 2, Sprint 3, demonstração e encerramento |
-| [`demo.mp4`](presentations/sprint-2-and-3/demo.mp4)       | Vídeo de demonstração de 1min59, exibido dentro do slide 7                                                           |
+| Arquivo                                                 | Conteúdo                                                                                                             |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [`index.html`](presentations/sprint-2-and-3/index.html) | Os slides, com capa, sumário, o que é o projeto, decisões de design, Sprint 2, Sprint 3, demonstração e encerramento |
+| [`demo.mp4`](presentations/sprint-2-and-3/demo.mp4)     | Vídeo de demonstração de 1min59, exibido dentro do slide 7                                                           |
 
 **Como os slides foram feitos.** Os slides das Sprints 2 e 3 são um único arquivo de **HTML, CSS e JavaScript puros**, sem framework nem biblioteca. Eles seguem a identidade visual do projeto: as cores do design system do frontend, as fontes Plus Jakarta Sans e Inter, o logo de barras e o mascote, carregado da própria pasta do frontend. As animações seguem o estilo do app:
 
@@ -171,12 +171,12 @@ Como o simulador do iOS não tem modo avião, a falta de conexão desse trecho f
 
 **Sprint 4.** Apresentação de 5 minutos, em [`sprint-4/`](presentations/sprint-4/): cerca de 2min40 de slides e 2min17 de vídeo.
 
-| Arquivo                                             | Conteúdo                                                                                                                                                    |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`slides.html`](presentations/sprint-4/slides.html) | 12 slides: capa, sumário, onde estávamos, a ideia do sprint, o 2PC, fundação, testes de falha, nuvem local, outbox, evidências, demonstração e encerramento |
-| [`demo.mp4`](presentations/sprint-4/demo.mp4)       | Vídeo de demonstração de 2min17 no terminal, exibido dentro do slide 11                                                                                     |
+| Arquivo                                           | Conteúdo                                                                                                                                                                     |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`index.html`](presentations/sprint-4/index.html) | 13 slides: capa, sumário, onde estávamos, a ideia do sprint, o 2PC, fundação, testes de falha, nuvem local, serviços da AWS, outbox, evidências, demonstração e encerramento |
+| [`demo.mp4`](presentations/sprint-4/demo.mp4)     | Vídeo de demonstração de 2min17 no terminal, exibido dentro do slide 12                                                                                                      |
 
-Os slides do Sprint 4 seguem a mesma identidade e o mesmo formato dos anteriores, com três diferenças visuais para marcar o novo material: o fundo pontilhado nos slides claros, uma capa com uma animação do 2PC (a líder pedindo os votos, as agências votando SIM e o COMMIT voltando) e o cronômetro de 5 minutos. Dois slides têm demonstrações animadas: o do Two-Phase Commit, com as duas fases e os saldos mudando, e o do outbox, com a nuvem fora do ar, o comprovante pendente, as novas tentativas e a publicação quando a nuvem volta. O slide de evidências apresenta as funções auxiliares que aparecem no vídeo, sem os comandos completos, que estão em [Como as evidências do Sprint 4 foram geradas](#como-as-evidências-do-sprint-4-foram-geradas).
+Os slides do Sprint 4 seguem a mesma identidade e o mesmo formato dos anteriores, com três diferenças visuais para marcar o novo material: o fundo pontilhado nos slides claros, uma capa com uma animação do 2PC (a líder pedindo os votos, as agências votando SIM e o COMMIT voltando) e o cronômetro de 5 minutos. Dois slides têm demonstrações animadas: o do Two-Phase Commit, com as duas fases e os saldos mudando, e o do outbox, com a nuvem fora do ar, o comprovante pendente, as novas tentativas e a publicação quando a nuvem volta. Um slide apresenta, um a um, os serviços da AWS emulados pelo LocalStack (SNS, SQS, Lambda, S3, DynamoDB, API Gateway e IAM), com o papel de cada um no comprovante. O slide de evidências apresenta as funções auxiliares que aparecem no vídeo, sem os comandos completos, que estão em [Como as evidências do Sprint 4 foram geradas](#como-as-evidências-do-sprint-4-foram-geradas).
 
 **Como o vídeo do Sprint 4 foi gerado.** Como o frontend e o app não mudaram neste sprint, a demonstração é toda no backend, pelo terminal:
 

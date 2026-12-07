@@ -1589,6 +1589,16 @@ body {
 
 .fn-note { margin-top: 18px; font-size: 15px; color: var(--text-muted); }
 .fn-note code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; color: var(--brand-800); }
+
+.aws-grid { margin-top: 30px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.aws-card { padding: 22px 22px 20px; }
+.aws-head { display: flex; align-items: center; gap: 14px; }
+.aws-tile { width: 54px; height: 54px; flex: none; border-radius: 15px; display: grid; place-items: center; background: var(--brand-50); color: var(--brand-700); font-family: var(--font-display); font-weight: 800; font-size: 16px; letter-spacing: 0.02em; }
+.aws-head strong { margin-top: 0; font-size: 21px; }
+.aws-head .tag { display: block; margin-top: 2px; font-size: 11.5px; }
+.aws-card small { margin-top: 12px; font-size: 15.5px; }
+.aws-card .res { display: inline-block; margin-top: 12px; font-size: 12.5px; }
+.info-card.is-star .aws-tile { background: rgba(255, 255, 255, 0.14); color: var(--accent); }
 </style>
 </head>
 <body>
@@ -1904,6 +1914,26 @@ body {
         </div>
     </section>
 
+    <section class="slide" data-title="Serviços AWS">
+        <div class="sprint-head">
+            <div>
+                <div class="eyebrow" data-anim style="--i:0">05 · Nuvem local</div>
+                <h2 class="h2" data-anim style="--i:1">Os serviços da AWS, um a um</h2>
+            </div>
+            <span class="badge-unit" data-anim style="--i:2">LocalStack · mesma API da AWS</span>
+        </div>
+        <div class="aws-grid">
+            <div class="info-card aws-card" data-anim style="--i:3"><div class="aws-head"><span class="aws-tile">SNS</span><div><strong>SNS</strong><span class="tag">Mensagens</span></div></div><small>Tópico de publicação: a líder publica nele cada decisão do 2PC.</small><code class="res">iceibank-transferencias-concluidas</code></div>
+            <div class="info-card aws-card" data-anim style="--i:4"><div class="aws-head"><span class="aws-tile">SQS</span><div><strong>SQS</strong><span class="tag">Fila</span></div></div><small>Guarda as decisões até a Lambda processar. Entrega pelo menos uma vez.</small><code class="res">comprovantes</code></div>
+            <div class="info-card aws-card" data-anim style="--i:5"><div class="aws-head"><span class="aws-tile">λ</span><div><strong>Lambda</strong><span class="tag">Serverless</span></div></div><small>Funções que só rodam quando acionadas: uma gera e outra consulta o comprovante.</small><code class="res">gerar · consultar-comprovante</code></div>
+            <div class="info-card aws-card" data-anim style="--i:6"><div class="aws-head"><span class="aws-tile">S3</span><div><strong>S3</strong><span class="tag">Arquivos</span></div></div><small>Guarda o comprovante completo em JSON, um arquivo por transação.</small><code class="res">iceibank-comprovantes</code></div>
+            <div class="info-card aws-card" data-anim style="--i:7"><div class="aws-head"><span class="aws-tile">DDB</span><div><strong>DynamoDB</strong><span class="tag">Banco NoSQL</span></div></div><small>Índice por <code>txId</code> com escrita condicional, que garante a idempotência.</small><code class="res">comprovantes</code></div>
+            <div class="info-card aws-card" data-anim style="--i:8"><div class="aws-head"><span class="aws-tile">API</span><div><strong>API Gateway</strong><span class="tag">HTTP</span></div></div><small>Expõe a consulta do comprovante como uma rota HTTP pública.</small><code class="res">GET /comprovantes/{txId}</code></div>
+            <div class="info-card aws-card" data-anim style="--i:9"><div class="aws-head"><span class="aws-tile">IAM</span><div><strong>IAM</strong><span class="tag">Permissões</span></div></div><small>Define o papel que as duas Lambdas assumem para rodar.</small><code class="res">lambda-role</code></div>
+            <div class="info-card aws-card is-star" data-anim style="--i:10"><div class="aws-head"><span class="aws-tile"><svg class="i" style="font-size:26px"><use href="#i-cloud"/></svg></span><div><strong>LocalStack</strong><span class="tag">Emulador</span></div></div><small>Emula essas APIs num container, com o mesmo SDK e a mesma CLI da AWS, sem conta nem custo.</small><code class="res">localhost:4566</code></div>
+        </div>
+    </section>
+
     <section class="slide" data-title="Funcionalidade extra: outbox" data-demo="outbox">
         <div class="sprint-head">
             <div>
@@ -2010,7 +2040,8 @@ body {
         { time: '0:25', text: 'Para prometer, é preciso não esquecer. O estado vai para o disco com escrita atômica: arquivo temporário, fsync e troca. As agências rodam no Docker Compose, cada uma com seu volume e reinício automático. As rotas do Bully e do 2PC exigem um token interno, e o transacoes.py mostra o estado de cada transação.' },
         { time: '0:35', text: 'Derrubei as agências de propósito nos quatro pontos do protocolo e em cinco cenários. Em todos, a soma dos saldos continuou 1800 e nenhuma reserva ficou presa. O cenário 5 mostra o defeito fundamental do 2PC: sem a líder, os participantes esperam com o dinheiro reservado. É segurança em troca de disponibilidade, e eu provoquei isso de propósito.' },
         { time: '0:30', text: 'Fora do caminho crítico, a líder publica cada decisão no SNS. O SNS entrega na fila SQS, que aciona a Lambda gerar-comprovante, que grava no S3 e no DynamoDB, de forma idempotente e com batchItemFailures. A segunda função, que eu escrevi em Python, devolve o comprovante pelo API Gateway. Com o LocalStack parado, a transferência funcionou normalmente.' },
-        { time: '0:40', text: 'Os testes mostraram que o comprovante se perdia em três situações: nuvem fora do ar, líder caindo entre decidir e publicar, e aborto presumido. O outbox resolve as três: o evento é gravado no disco na mesma escrita da decisão, e um relay tenta publicar a cada 5 segundos até o SNS confirmar. Isso importa porque o 503 é ambíguo: o cliente pode receber erro numa transferência que aconteceu, e o comprovante é a prova.' },
+        { time: '0:20', text: 'Esses são os serviços da AWS que o comprovante usa, todos emulados pelo LocalStack. O SNS recebe cada decisão, a fila SQS guarda até a Lambda processar, a Lambda grava o comprovante no S3 e o índice no DynamoDB, e o API Gateway expõe a consulta. O IAM define o papel das funções. O LocalStack fala a mesma API da AWS, então o mesmo código rodaria na nuvem real trocando só o endereço.' },
+    { time: '0:40', text: 'Os testes mostraram que o comprovante se perdia em três situações: nuvem fora do ar, líder caindo entre decidir e publicar, e aborto presumido. O outbox resolve as três: o evento é gravado no disco na mesma escrita da decisão, e um relay tenta publicar a cada 5 segundos até o SNS confirmar. Isso importa porque o 503 é ambíguo: o cliente pode receber erro numa transferência que aconteceu, e o comprovante é a prova.' },
         { time: '0:20', text: 'Para gerar as evidências sempre do mesmo jeito, criei funções auxiliares no terminal: contas mostra os saldos e a soma, transferir faz a transferência, txid e ultimo_tx recuperam o identificador, lider espera a eleição, aws e api consultam a nuvem, e comprovantes mostra o outbox. É isso que vai aparecer no vídeo.' },
         { time: '2:17', text: 'Deixe o vídeo rodar e comente: tudo sobe com um comando e a Agência 2 vira líder; a transferência passa pelas duas fases do 2PC; o saldo insuficiente vira ABORT; a líder cai no meio do 2PC e volta com o aborto presumido; o comprovante aparece na nuvem; e, com a nuvem fora, o outbox publica o comprovante sozinho quando ela volta. No fim, o aviso de que o frontend e o app não mudaram neste sprint.' },
         { time: '0:05', text: 'Obrigado! Fico à disposição para dúvidas.' },
