@@ -1108,3 +1108,90 @@ agencia-2-1 | [Vetor [17,5,66]] 2PC_DECISAO_ABORT  {'txId': '05ef293c-...'}
 O componente da agência 1 no vetor da decisão é **5**, menor que o **8** do voto. Isso prova que a decisão ABORT foi tomada **sem conhecimento** do voto SIM: os dois eventos são concorrentes, o voto nunca chegou ao coordenador. Pelo horário de parede, o voto aparece antes da decisão, e quem lesse o log poderia concluir, erradamente, que o coordenador recebeu SIM e mesmo assim abortou, o que seria um defeito grave. O vetor mostra que não houve defeito: a mensagem se perdeu na queda.
 
 O vetor também protege contra **relógios dessincronizados**. Aqui as três agências rodam na mesma máquina e compartilham o relógio, mas em servidores separados uma diferença de poucos milissegundos bastaria para o log mostrar um `2PC_COMMIT_APLICADO` "antes" do `2PC_DECISAO_COMMIT` que o causou. Com o vetor, a relação de causa e efeito vem das mensagens trocadas e não depende de relógio nenhum. A ressalva, registrada na Parte D, é que o vetor também não é persistido: depois de uma queda, a agência recomeça com o próprio componente zerado até receber a primeira mensagem.
+
+## Parte F - Nuvem local com LocalStack
+
+As evidências foram capturadas em 06/12/2026, entre 21:03 e 21:26, com o LocalStack `2026.11.2` (edição `pro`, `persistence: disabled`). A agência Flask publica cada decisão do 2PC no SNS pelo `services/eventos_nuvem.py`, o equivalente em Python do `eventosNuvem.js`. A segunda função, `consultar-comprovante`, foi escrita em Python (`serverless/consultar-comprovante/index.py`): ela busca o `txId` no DynamoDB, devolve 404 se ele não existir e, se existir, lê o comprovante completo no S3. É exposta pelo API Gateway em `GET /comprovantes/{txId}`, criado pelo `localstack/init.sh`. Na evidência `api-comprovante.png`, ela devolveu `200` para o COMMIT `a4181ed3` e para o ABORT `6b949601`, e `404` para `nao-existe-123`.
+
+### Questão 1
+
+A idempotência está no `PutCommand` do DynamoDB, em `serverless/gerar-comprovante/index.mjs`:
+
+```javascript
+ConditionExpression: 'attribute_not_exists(txId)',
+...
+} catch (erro) {
+    if (erro.name !== 'ConditionalCheckFailedException') {
+        throw erro;
+    }
+}
+```
+
+O índice só é gravado se ainda não existir um item com aquele `txId` (linha 52). Se a mesma mensagem chegar de novo, o DynamoDB recusa a escrita com `ConditionalCheckFailedException`, e a função trata isso como sucesso (linha 56): o comprovante já existe, e não há nada a fazer. A gravação no S3 também não duplica nada, porque a chave é determinística, `comprovantes/${ev.txId}.json` (linha 34): a reentrega sobrescreve o mesmo objeto, em vez de criar outro.
+
+A garantia, porém, não é perfeita. O comprovante no S3 recebe um `emitidoEm` novo a cada processamento (linha 24). Numa reentrega, o objeto do S3 passa a ter um `emitidoEm` diferente do que ficou registrado no DynamoDB, que manteve o primeiro. O resultado, o valor e as contas continuam iguais, mas o horário de emissão diverge. Para ser idempotente de verdade, o S3 deveria ser gravado com `IfNoneMatch: '*'`, que só cria o objeto se ele não existir, ou o `emitidoEm` deveria ser derivado do evento (por exemplo, do `decididaEm`).
+
+Um cenário concreto em que a mesma mensagem chega duas vezes:
+
+1. A coordenadora publica o COMMIT `a4181ed3`. O SNS entrega na fila `comprovantes`, e o SQS entrega a mensagem à Lambda, que fica **invisível** na fila durante o _visibility timeout_.
+2. A Lambda grava o comprovante no S3 e o índice no DynamoDB, mas é interrompida antes de devolver a resposta: estoura o tempo limite de execução, o ambiente de execução é reciclado, ou a função lança uma exceção por causa de **outra** mensagem do mesmo lote (ver a Questão 2).
+3. Como o SQS não recebeu a confirmação de sucesso, a mensagem não é apagada. Quando o _visibility timeout_ acaba, ela volta a ficar visível, e a Lambda a recebe de novo.
+4. Na segunda execução, o `PutObject` sobrescreve o mesmo arquivo, e o `PutCommand` falha com `ConditionalCheckFailedException`, que é ignorado. Resultado: continua existindo **um** comprovante e **um** item no DynamoDB, como na tabela da evidência `comprovante-s3-dynamo.png`.
+
+Isso é a garantia de entrega "pelo menos uma vez" do SQS. Ele prefere entregar duas vezes a correr o risco de não entregar nenhuma, e cabe ao consumidor tolerar a repetição. É a mesma lógica do `decidir` idempotente do participante na Parte B.
+
+### Questão 2
+
+Porque o lote é processado como uma unidade pelo SQS. Se a Lambda lança uma exceção, o serviço interpreta que **o lote inteiro falhou**. Nenhuma mensagem é apagada da fila, e todas voltam a ficar visíveis no fim do _visibility timeout_.
+
+Com `--batch-size 5`, imagine um lote com 5 decisões em que só a terceira falha (por exemplo, um corpo corrompido que quebra o `JSON.parse`):
+
+- **Lançando exceção:** as mensagens 1, 2, 4 e 5 já tinham gerado os comprovantes, mas voltam para a fila e serão processadas de novo, junto com a 3. Se a 3 falhar sempre, o lote inteiro fica preso num ciclo de reprocessamento: as 4 mensagens boas são reprocessadas indefinidamente, gastando invocações e atrasando os comprovantes de todas as outras transferências que chegam depois. Só a idempotência da Questão 1 impede que isso gere duplicatas.
+- **Com `batchItemFailures`:** a função captura o erro da mensagem 3, adiciona `{ itemIdentifier: registro.messageId }` à lista (linha 62) e continua o laço. No fim, devolve `{ batchItemFailures: falhas }` (linha 66). Como o mapeamento foi criado com `--function-response-types ReportBatchItemFailures` no `init.sh`, o SQS apaga as 4 mensagens que deram certo e devolve à fila **só a 3**.
+
+Isso isola a falha na mensagem que realmente falhou. Num sistema real, essa mensagem ainda deveria ter um limite de tentativas (`maxReceiveCount`) e uma fila de mensagens mortas (_dead-letter queue_), para não ficar voltando para sempre e poder ser analisada à parte.
+
+### Questão 3
+
+Não é aceitável para um banco: o comprovante é a prova do resultado para o cliente, e a Parte D mostrou que ele é justamente o que o cliente precisa quando recebe um erro ambíguo. Os testes mostram três situações reais em que o comprovante se perde:
+
+- **Coordenadora cai entre a decisão e a publicação.** No `coordenador.py`, a decisão é gravada (linha 173), o ponto de falha `coordenador-apos-decidir` vem logo depois (linha 178) e só então acontece a publicação (linha 181). Se a agência cair ali, ela volta com a decisão no disco e a reentrega completa a transação, mas nada republica o evento.
+- **Aborto presumido.** Na evidência `regressao-cenario-3.png`, a transação `508fb04c` terminou em `2PC_ABORTO_PRESUMIDO` e `2PC_CONCLUIDA ABORT` **sem nenhum `NUVEM_EVENTO_PUBLICADO`**, com o LocalStack no ar. O `recuperar()` decide sem passar pela publicação.
+- **Nuvem fora do ar no momento da publicação.** Na evidência `nuvem-fora-do-ar.png`, a transferência `49664e5f` foi concluída com `HTTP 200`, registrou `NUVEM_PUBLICACAO_FALHOU` com `EndpointConnectionError` e, depois que o LocalStack voltou, a consulta respondeu `404`. A publicação é feita uma única vez (`total_max_attempts: 1`), sem guardar o evento.
+
+O **padrão outbox** (_transactional outbox_) resolve os três casos. A ideia é **gravar o evento a ser publicado na mesma escrita atômica que grava a mudança de estado**, e deixar a publicação de verdade para um processo separado, que tenta até conseguir. Aplicado ao ICEIBank:
+
+1. **Gravar junto com a decisão.** No `coordenar`, no mesmo bloco que muda a coordenação para `DECIDIDA`, acrescentar à coordenação um campo `eventoPublicado: false`, ou uma entrada numa lista `estado.outbox`, antes do `estado.salvar()`. Como o `EstadoDuravel` grava o arquivo inteiro de forma atômica (temporário, `fsync` e `os.replace`), a decisão e o evento pendente passam a existir juntos ou não existem. O `recuperar()` faria o mesmo ao aplicar o aborto presumido.
+2. **Um relay de publicação.** Uma thread em segundo plano, como a `iniciar_reentrega` que já existe, varreria a cada poucos segundos as coordenações com `eventoPublicado: false`, publicaria no SNS e só marcaria `true` (com novo `salvar()`) depois da confirmação. Se o SNS estiver fora, a entrada continua pendente e é tentada de novo no ciclo seguinte. Se a agência cair, o relay retoma após a reinicialização, porque a pendência está no disco.
+3. **Aceitar duplicatas.** O relay pode publicar e cair antes de marcar `true`, publicando de novo ao voltar. O outbox garante entrega "pelo menos uma vez", nunca "exatamente uma vez". Isso já está coberto pela idempotência da Lambda da Questão 1.
+
+A publicação continua fora do caminho crítico, como hoje: a evidência `nuvem-fora-do-ar.png` mostra o `NUVEM_PUBLICACAO_FALHOU` registrado só depois do `2PC_CONCLUIDA`. A diferença é que, em vez de "melhor esforço", ela passa a ser "garantida em algum momento".
+
+### Questão 4
+
+| Aspecto | Coordenação em containers (agências) | Comprovante em serverless (Lambda) |
+|---|---|---|
+| **Escala** | Manual e fixa: são 3 agências, com ids e portas definidos no `docker-compose.yml`. Acrescentar uma agência muda o Bully e a regra `id_conta % 3`. | Automática: o LocalStack (e a AWS) executa quantas instâncias forem necessárias para esvaziar a fila, sem nenhuma configuração do ICEIBank. |
+| **Custo** | Paga-se pelo container ligado o tempo todo, mesmo sem nenhuma transferência. | Paga-se por invocação e tempo de execução. Sem transferências, o custo é zero. |
+| **Estado** | Natural: cada agência tem um volume (`dados-0..2`) com o `EstadoDuravel`, e threads de longa duração (heartbeat, reentrega e resolução em dúvida). | Não tem estado entre invocações. Tudo o que precisa ser lembrado vai para o S3 e o DynamoDB, e a função não pode ter tarefas em segundo plano. |
+| **Latência de partida** | Paga uma vez, ao subir o container. Depois, a agência responde em milissegundos. | Tem _cold start_: a primeira execução precisa criar o ambiente. Nos testes, o primeiro comprovante e a primeira consulta pela API levaram vários segundos. |
+
+Os dois modelos combinam bem com o tipo de trabalho. A coordenação precisa estar sempre ligada, lembrar decisões e responder a outras agências. O comprovante é um trabalho curto, disparado por evento, que pode atrasar alguns segundos sem prejudicar ninguém.
+
+O 2PC seria uma má ideia dentro de uma função serverless por quatro motivos:
+
+- **O coordenador precisa de memória durável e local.** Ele grava a decisão antes de comunicá-la e precisa encontrá-la depois para responder ao `/2pc/status`. Uma função não tem disco persistente: o estado teria de ir para um banco externo a cada passo, e esse banco passaria a ser o coordenador de fato.
+- **O protocolo depende de tarefas contínuas.** A reentrega a cada 3 segundos, a resolução de transações em dúvida e o heartbeat do Bully não existem numa função, que só roda quando é invocada e termina em seguida.
+- **O tempo de execução é limitado e a partida é lenta.** Um coordenador que espera votos com timeout de 2 s pode ser interrompido pelo limite da função, ou sofrer _cold start_ no meio de uma transação, deixando participantes bloqueados com reservas, como no cenário 5 da Parte D.
+- **Não há identidade estável.** Os participantes perguntam ao coordenador pelo id dele (`participacao["coordenador"]`). Instâncias serverless são anônimas e descartáveis: não haveria "a agência 2" para consultar.
+
+### Questão 5
+
+O aspecto mais provável de aparecer só na AWS real são as **permissões (IAM)**. No `init.sh`, o papel `lambda-role` é criado só com a política de confiança, que permite à Lambda assumi-lo, sem **nenhuma** política de acesso a recursos. Mesmo assim, as duas funções gravaram e leram o S3 e o DynamoDB normalmente, porque o LocalStack, por padrão, não aplica as regras de IAM. Na AWS real, a `gerar-comprovante` falharia com `AccessDenied` no `PutObject` e no `PutItem`, e a `consultar-comprovante` no `GetItem` e no `GetObject`. O mapeamento da fila também falharia sem `sqs:ReceiveMessage` e `sqs:DeleteMessage`, e o API Gateway precisaria de permissão (`lambda:AddPermission`) para invocar a função. Também seria preciso conceder `sns:Publish` às agências, e uma política na fila para o SNS poder entregar nela. Isso só seria descoberto ao implantar. O LocalStack até pode simular IAM (`ENFORCE_IAM=1`), mas não estava ativado.
+
+Outras diferenças que o emulador esconde:
+
+- **Limites e cotas.** Concorrência máxima de Lambdas por conta, tamanho de mensagem, limite de taxa de publicação no SNS e capacidade do DynamoDB podem causar _throttling_ sob carga, algo que o LocalStack não reproduz.
+- **Latência e _cold start_.** Na AWS, o tempo de partida depende do runtime, do tamanho do pacote e da região, e a rede entre os serviços tem latência real. O timeout de 2 s da publicação, calibrado no LocalStack, pode ser curto ou longo demais.
+- **Custos.** O LocalStack não cobra nada. Na AWS, cada publicação, mensagem, invocação, objeto armazenado e leitura no DynamoDB tem preço. O _retry loop_ da Questão 2, sem `batchItemFailures`, viraria uma conta inesperada.
+- **Detalhes de comportamento.** O próprio LocalStack mudou entre versões: nesta, o `awslocal` foi descontinuado em favor do `lstk`, e o `restart` preservou a tabela do DynamoDB mesmo com `persistence: disabled`, o que exigiu `--force-recreate`. Na AWS, regras como consistência, ordem de entrega no SQS e URLs do API Gateway (`execute-api` em vez de `_user_request_`) têm detalhes próprios.
