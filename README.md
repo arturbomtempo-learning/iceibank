@@ -117,16 +117,28 @@ O Sprint 4 fecha a lacuna de atomicidade. A transferência entre agências passa
 
 **▶️ [Assistir à apresentação do Sprint 1](https://youtu.be/fpBiZ1JiXc8)**
 
-**Sprints 2 e 3.** A pasta [`presentations/`](presentations/) reúne o material da apresentação em sala:
+A pasta [`presentations/`](presentations/) reúne o material das apresentações em sala, com uma pasta por apresentação. Cada uma tem os slides e o vídeo de demonstração exibido dentro deles:
 
-| Arquivo                                                    | Conteúdo                                                                                                             |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| [`sprint-2-and-3.html`](presentations/sprint-2-and-3.html) | Os slides, com capa, sumário, o que é o projeto, decisões de design, Sprint 2, Sprint 3, demonstração e encerramento |
-| [`demo.mp4`](presentations/demo.mp4)                       | Vídeo de demonstração de 1min59, exibido dentro do slide 7                                                           |
+```
+presentations/
+├── sprint-2-and-3/
+│   ├── slides.html     # Slides das Sprints 2 e 3
+│   └── demo.mp4        # Demonstração no web e no app (1min59)
+└── sprint-4/
+    ├── slides.html     # Slides do Sprint 4
+    └── demo.mp4        # Demonstração no terminal (2min17)
+```
 
-Para apresentar, basta abrir o `sprint-2-and-3.html` no navegador, sem servidor nem instalação. As setas ou a barra de espaço trocam os slides, **N** mostra as notas de fala de cada slide, **T** liga um cronômetro de 3 minutos e **F** coloca em tela cheia. O vídeo começa sozinho ao chegar no slide de demonstração e pausa ao sair dele.
+Para apresentar, basta abrir o `slides.html` da pasta no navegador, sem servidor nem instalação. Os atalhos são os mesmos nas duas: as setas ou a barra de espaço trocam os slides, **N** mostra as notas de fala de cada slide, **T** liga o cronômetro e **F** coloca em tela cheia. O vídeo começa sozinho ao chegar no slide de demonstração e pausa ao sair dele.
 
-**Como os slides foram feitos.** Os slides são um único arquivo de **HTML, CSS e JavaScript puros**, sem framework nem biblioteca. Eles seguem a identidade visual do projeto: as cores do design system do frontend, as fontes Plus Jakarta Sans e Inter, o logo de barras e o mascote, carregado da própria pasta do frontend. As animações seguem o estilo do app:
+**Sprints 2 e 3.** Apresentação de 3 minutos, em [`sprint-2-and-3/`](presentations/sprint-2-and-3/):
+
+| Arquivo                                                   | Conteúdo                                                                                                             |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [`slides.html`](presentations/sprint-2-and-3/slides.html) | Os slides, com capa, sumário, o que é o projeto, decisões de design, Sprint 2, Sprint 3, demonstração e encerramento |
+| [`demo.mp4`](presentations/sprint-2-and-3/demo.mp4)       | Vídeo de demonstração de 1min59, exibido dentro do slide 7                                                           |
+
+**Como os slides foram feitos.** Os slides das Sprints 2 e 3 são um único arquivo de **HTML, CSS e JavaScript puros**, sem framework nem biblioteca. Eles seguem a identidade visual do projeto: as cores do design system do frontend, as fontes Plus Jakarta Sans e Inter, o logo de barras e o mascote, carregado da própria pasta do frontend. As animações seguem o estilo do app:
 
 - os elementos entram com um deslizar suave, um após o outro;
 - no slide do Sprint 2, uma transferência atravessa o RabbitMQ com o relógio vetorial atualizando em cada etapa;
@@ -155,7 +167,37 @@ O vídeo mostra:
 
 Como o simulador do iOS não tem modo avião, a falta de conexão desse trecho foi simulada cortando a rede dentro do app, com as agências no ar; o código percorrido é o mesmo de uma queda real. Todo o resto conversa com as agências de verdade.
 
-**Uso de IA neste material.** Todo o conteúdo da apresentação é meu: o texto e a ordem dos slides, o estilo minimalista, as ideias de cada animação, o roteiro do vídeo e o que demonstrar em cada passo. A inteligência artificial potencializou essa criação na parte técnica: escreveu o código HTML, CSS e JavaScript dos slides a partir das minhas definições, automatizou a gravação e montou o vídeo. Revisei cada slide e cada cena antes de considerar o material pronto.
+**Uso de IA no material das Sprints 2 e 3.** Todo o conteúdo da apresentação é meu: o texto e a ordem dos slides, o estilo minimalista, as ideias de cada animação, o roteiro do vídeo e o que demonstrar em cada passo. A inteligência artificial potencializou essa criação na parte técnica: escreveu o código HTML, CSS e JavaScript dos slides a partir das minhas definições, automatizou a gravação e montou o vídeo. Revisei cada slide e cada cena antes de considerar o material pronto.
+
+**Sprint 4.** Apresentação de 5 minutos, em [`sprint-4/`](presentations/sprint-4/): cerca de 2min40 de slides e 2min17 de vídeo.
+
+| Arquivo                                             | Conteúdo                                                                                                                                                    |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`slides.html`](presentations/sprint-4/slides.html) | 12 slides: capa, sumário, onde estávamos, a ideia do sprint, o 2PC, fundação, testes de falha, nuvem local, outbox, evidências, demonstração e encerramento |
+| [`demo.mp4`](presentations/sprint-4/demo.mp4)       | Vídeo de demonstração de 2min17 no terminal, exibido dentro do slide 11                                                                                     |
+
+Os slides do Sprint 4 seguem a mesma identidade e o mesmo formato dos anteriores, com três diferenças visuais para marcar o novo material: o fundo pontilhado nos slides claros, uma capa com uma animação do 2PC (a líder pedindo os votos, as agências votando SIM e o COMMIT voltando) e o cronômetro de 5 minutos. Dois slides têm demonstrações animadas: o do Two-Phase Commit, com as duas fases e os saldos mudando, e o do outbox, com a nuvem fora do ar, o comprovante pendente, as novas tentativas e a publicação quando a nuvem volta. O slide de evidências apresenta as funções auxiliares que aparecem no vídeo, sem os comandos completos, que estão em [Como as evidências do Sprint 4 foram geradas](#como-as-evidências-do-sprint-4-foram-geradas).
+
+**Como o vídeo do Sprint 4 foi gerado.** Como o frontend e o app não mudaram neste sprint, a demonstração é toda no backend, pelo terminal:
+
+- **Sessão real:** os comandos foram executados de verdade, num ambiente de demonstração separado (um projeto `iceibank-demo` no Docker Compose, com volumes próprios), que começou do zero. Um script em Python executou cada passo e guardou as saídas dos comandos e os logs das agências, com o horário de cada linha.
+- **Reprodução:** uma página HTML com a identidade do projeto desenha o terminal e a legenda de cada cena, no mesmo formato do vídeo anterior: a explicação à esquerda e o terminal à direita, com os comandos em cima e os logs das agências embaixo, coloridos por tipo de evento. O tema é claro, para facilitar a leitura no projetor.
+- **Gravação e edição:** um script em Node controla o Chrome pelo Chrome DevTools Protocol, desenha cada quadro a 30 fps e envia as imagens ao **ffmpeg**, obtido pelo pacote `imageio-ffmpeg`.
+
+Seguindo o método da skill [**brag**](https://github.com/latent-spaces/brag), cada cena tem tempo de leitura para a legenda, a digitação dos comandos é animada e só os trechos de espera (subir os containers, recriar a nuvem, esperar a Lambda) são acelerados, sempre com o selo "⏩ ACELERADO". Para caber na tela, os `txId` aparecem abreviados e os logs mostram só os eventos do 2PC e da nuvem, sem as linhas repetidas de envio e reentrega.
+
+O vídeo mostra, em 10 cenas:
+
+- o `docker compose up` subindo as três agências e o LocalStack, com a Agência 2 eleita líder, e o `init.sh` criando os recursos da nuvem;
+- o banco populado do zero e uma rota interna recusando a chamada sem o token, com `401`;
+- uma transferência pelo 2PC com as duas fases nos logs, e uma transferência sem saldo terminando em ABORT, com `422` e os saldos iguais;
+- uma agência reiniciada voltando com o mesmo saldo;
+- a líder caindo antes de decidir e aplicando o aborto presumido ao voltar;
+- o comprovante gerado na nuvem e consultado pela API;
+- o outbox: com a nuvem fora, a transferência conclui e o comprovante fica pendente, e quando ela volta, é publicado sozinho;
+- no encerramento, o aviso de que o frontend e o app não mudaram neste sprint.
+
+**Uso de IA no material do Sprint 4.** Defini o que a apresentação precisava ter: os tópicos, o tempo de cada parte, o que demonstrar no vídeo, o formato igual ao das apresentações anteriores e o tema claro. A inteligência artificial redigiu os slides e as notas de fala a partir dessas definições, escreveu o código dos slides, executou a sessão de demonstração e montou o vídeo. Revisei cada slide e cada cena antes de considerar o material pronto.
 
 ---
 
@@ -1013,7 +1055,7 @@ iceibank/
 │   ├── sprint2/                      # Prints dos testes do Sprint 2
 │   ├── sprint3/                      # Prints dos testes do Sprint 3
 │   └── sprint4/                      # Prints dos testes do Sprint 4
-├── presentations/                    # Slides e vídeo de demonstração das Sprints 2 e 3
+├── presentations/                    # Slides e vídeos das apresentações (sprint-2-and-3/ e sprint-4/)
 ├── enunciado/                        # Roteiros das sprints 1 a 4
 ├── RESPOSTAS.md                      # Respostas conceituais e decisões de design
 └── README.md
