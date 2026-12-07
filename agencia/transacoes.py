@@ -26,7 +26,10 @@ for agencia in config.AGENCIAS:
         participacoes = dados["participacoes"]
 
         for c in coordenacoes:
-            print(f"  [coordenador] {c['txId'][:8]}  estado={c['estado']}  decisao={c['decisao']}")
+            outbox = ""
+            if "evento" in c:
+                outbox = "  comprovante=" + ("PUBLICADO" if c.get("eventoPublicado") else "PENDENTE")
+            print(f"  [coordenador] {c['txId'][:8]}  estado={c['estado']}  decisao={c['decisao']}{outbox}")
 
         for p in participacoes:
             operacao = p["operacao"]

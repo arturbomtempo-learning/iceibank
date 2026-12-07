@@ -1,6 +1,5 @@
 import json
 import os
-import threading
 from datetime import datetime, timezone
 
 import boto3
@@ -11,11 +10,13 @@ TIMEOUT_SEGUNDOS = 2
 TOPICO = os.environ.get("SNS_TOPIC_ARN", "")
 
 
+class TopicoSemAssinantes(Exception):
+    pass
+
+
 class EventosNuvem:
-    def __init__(self, id_agencia, relogio, registro):
+    def __init__(self, id_agencia):
         self.id_agencia = id_agencia
-        self.relogio = relogio
-        self.registro = registro
         self.cliente = (
             boto3.client(
                 "sns",
@@ -30,17 +31,19 @@ class EventosNuvem:
             else None
         )
 
-    def publicar_decisao(self, coordenacao):
-        if self.cliente is None:
-            return
+    @property
+    def ativo(self):
+        return self.cliente is not None
 
+    def montar_evento(self, coordenacao):
         debito = next(
             p["operacao"] for p in coordenacao["participantes"] if p["operacao"]["tipo"] == "DEBITO"
         )
         credito = next(
             p["operacao"] for p in coordenacao["participantes"] if p["operacao"]["tipo"] == "CREDITO"
         )
-        evento = {
+
+        return {
             "txId": coordenacao["txId"],
             "resultado": coordenacao["decisao"],
             "idOrigem": debito["idConta"],
@@ -50,17 +53,10 @@ class EventosNuvem:
             "decididaEm": datetime.now(timezone.utc).isoformat(),
         }
 
-        threading.Thread(target=self._enviar, args=(evento,), daemon=True).start()
+    def publicar(self, evento):
+        assinaturas = self.cliente.list_subscriptions_by_topic(TopicArn=TOPICO)["Subscriptions"]
 
-    def _enviar(self, evento):
-        try:
-            self.cliente.publish(TopicArn=TOPICO, Message=json.dumps(evento))
-            self.registro.registrar(
-                "NUVEM_EVENTO_PUBLICADO", self.relogio.evento_local(), {"txId": evento["txId"]}
-            )
-        except Exception as erro:
-            self.registro.registrar(
-                "NUVEM_PUBLICACAO_FALHOU",
-                self.relogio.evento_local(),
-                {"txId": evento["txId"], "erro": type(erro).__name__},
-            )
+        if not assinaturas:
+            raise TopicoSemAssinantes()
+
+        self.cliente.publish(TopicArn=TOPICO, Message=json.dumps(evento))

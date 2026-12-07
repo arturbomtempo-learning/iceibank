@@ -12,6 +12,7 @@ from services.armazenamento import EstadoDuravel
 from services.bully_service import ServicoBully
 from services.coordenador import Coordenador
 from services.eventos_nuvem import EventosNuvem
+from services.outbox import Outbox
 from services.participante import Participante
 from services.registro_eventos import RegistroEventos
 from services.relogio_vetorial import RelogioVetorial
@@ -34,12 +35,19 @@ def criar_app(id_agencia):
     app.config["PARTICIPANTE"] = Participante(
         id_agencia, app.config["RELOGIO"], app.config["REGISTRO"], app.config["ESTADO"]
     )
+    app.config["OUTBOX"] = Outbox(
+        id_agencia,
+        app.config["RELOGIO"],
+        app.config["REGISTRO"],
+        app.config["ESTADO"],
+        EventosNuvem(id_agencia),
+    )
     app.config["COORDENADOR"] = Coordenador(
         id_agencia,
         app.config["RELOGIO"],
         app.config["REGISTRO"],
         app.config["ESTADO"],
-        EventosNuvem(id_agencia, app.config["RELOGIO"], app.config["REGISTRO"]),
+        app.config["OUTBOX"],
     )
     app.config["COORDENADOR"].recuperar()
 
@@ -71,6 +79,7 @@ if __name__ == "__main__":
 
     app.config["PARTICIPANTE"].iniciar_resolucao()
     app.config["COORDENADOR"].iniciar_reentrega()
+    app.config["OUTBOX"].iniciar()
     app.config["BULLY"].iniciar_eleicao_em_segundo_plano()
     app.config["BULLY"].iniciar_heartbeat()
 

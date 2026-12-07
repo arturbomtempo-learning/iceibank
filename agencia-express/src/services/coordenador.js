@@ -6,7 +6,7 @@ import { falhar } from './falhas.js';
 const TIMEOUT_MS = 2000;
 const INTERVALO_REENTREGA_MS = 3000;
 
-function criarCoordenador({ idAgencia, relogio, registro, estado, eventosNuvem }) {
+function criarCoordenador({ idAgencia, relogio, registro, estado, outbox }) {
     let reentregando = false;
 
     function urlDe(idAg) {
@@ -133,11 +133,12 @@ function criarCoordenador({ idAgencia, relogio, registro, estado, eventosNuvem }
 
         coord.decisao = coord.participantes.every((p) => p.voto === 'SIM') ? 'COMMIT' : 'ABORT';
         coord.estado = 'DECIDIDA';
+        outbox?.registrar(coord);
         estado.salvar();
 
         registro.registrar(`2PC_DECISAO_${coord.decisao}`, relogio.eventoLocal(), { txId });
         falhar('coordenador-apos-decidir');
-        eventosNuvem?.publicarDecisao(coord);
+        outbox?.publicarAgora(coord);
 
         await Promise.all(coord.participantes.map((p) => entregarDecisao(txId, coord, p)));
         concluirSeTudoConfirmado(coord);
@@ -177,6 +178,7 @@ function criarCoordenador({ idAgencia, relogio, registro, estado, eventosNuvem }
             if (coord.estado === 'PREPARANDO') {
                 coord.decisao = 'ABORT';
                 coord.estado = 'DECIDIDA';
+                outbox?.registrar(coord);
                 mudou = true;
                 registro.registrar('2PC_ABORTO_PRESUMIDO', relogio.eventoLocal(), {
                     txId: coord.txId,

@@ -1,17 +1,15 @@
-import { SNSClient, PublishCommand } from '@aws-sdk/client-sns';
+import { ListSubscriptionsByTopicCommand, PublishCommand, SNSClient } from '@aws-sdk/client-sns';
 
+const TIMEOUT_MS = 2000;
 const TOPICO = process.env.SNS_TOPIC_ARN || '';
-const cliente = TOPICO ? new SNSClient({}) : null;
+const cliente = TOPICO ? new SNSClient({ maxAttempts: 1 }) : null;
 
-function criarEventosNuvem({ idAgencia, relogio, registro }) {
-    function publicarDecisao(coord) {
-        if (!cliente) {
-            return;
-        }
-
+function criarEventosNuvem({ idAgencia }) {
+    function montarEvento(coord) {
         const debito = coord.participantes.find((p) => p.operacao.tipo === 'DEBITO').operacao;
         const credito = coord.participantes.find((p) => p.operacao.tipo === 'CREDITO').operacao;
-        const evento = {
+
+        return {
             txId: coord.txId,
             resultado: coord.decisao,
             idOrigem: debito.idConta,
@@ -20,25 +18,26 @@ function criarEventosNuvem({ idAgencia, relogio, registro }) {
             coordenador: idAgencia,
             decididaEm: new Date().toISOString(),
         };
-
-        cliente
-            .send(new PublishCommand({ TopicArn: TOPICO, Message: JSON.stringify(evento) }), {
-                abortSignal: AbortSignal.timeout(2000),
-            })
-            .then(() =>
-                registro.registrar('NUVEM_EVENTO_PUBLICADO', relogio.eventoLocal(), {
-                    txId: coord.txId,
-                })
-            )
-            .catch((erro) =>
-                registro.registrar('NUVEM_PUBLICACAO_FALHOU', relogio.eventoLocal(), {
-                    txId: coord.txId,
-                    erro: erro.name,
-                })
-            );
     }
 
-    return { publicarDecisao };
+    async function publicar(evento) {
+        const { Subscriptions: assinaturas = [] } = await cliente.send(
+            new ListSubscriptionsByTopicCommand({ TopicArn: TOPICO }),
+            { abortSignal: AbortSignal.timeout(TIMEOUT_MS) }
+        );
+
+        if (assinaturas.length === 0) {
+            const erro = new Error('O tópico ainda não tem assinantes.');
+            erro.name = 'TopicoSemAssinantes';
+            throw erro;
+        }
+
+        await cliente.send(new PublishCommand({ TopicArn: TOPICO, Message: JSON.stringify(evento) }), {
+            abortSignal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+    }
+
+    return { ativo: Boolean(cliente), montarEvento, publicar };
 }
 
 export default criarEventosNuvem;

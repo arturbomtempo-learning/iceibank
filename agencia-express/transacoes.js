@@ -17,8 +17,12 @@ for (const agencia of config.AGENCIAS) {
         const { coordenacoes, participacoes } = await resp.json();
 
         for (const c of coordenacoes) {
+            const outbox = c.evento
+                ? `  comprovante=${c.eventoPublicado ? 'PUBLICADO' : 'PENDENTE'}`
+                : '';
+
             console.log(
-                `  [coordenador] ${c.txId.slice(0, 8)}  estado=${c.estado}  decisao=${c.decisao}`
+                `  [coordenador] ${c.txId.slice(0, 8)}  estado=${c.estado}  decisao=${c.decisao}${outbox}`
             );
         }
 

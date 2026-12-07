@@ -14,12 +14,12 @@ INTERVALO_REENTREGA_SEGUNDOS = 3
 
 
 class Coordenador:
-    def __init__(self, id_agencia, relogio, registro, estado, eventos_nuvem=None):
+    def __init__(self, id_agencia, relogio, registro, estado, outbox=None):
         self.id_agencia = id_agencia
         self.relogio = relogio
         self.registro = registro
         self.estado = estado
-        self.eventos_nuvem = eventos_nuvem
+        self.outbox = outbox
 
     def _url_de(self, id_agencia):
         return config.agencia_por_id(id_agencia)["url"]
@@ -170,6 +170,10 @@ class Coordenador:
             todos_sim = all(p["voto"] == "SIM" for p in coordenacao["participantes"])
             coordenacao["decisao"] = "COMMIT" if todos_sim else "ABORT"
             coordenacao["estado"] = "DECIDIDA"
+
+            if self.outbox is not None:
+                self.outbox.registrar(coordenacao)
+
             self.estado.salvar()
 
         self.registro.registrar(
@@ -177,8 +181,8 @@ class Coordenador:
         )
         falhar("coordenador-apos-decidir")
 
-        if self.eventos_nuvem is not None:
-            self.eventos_nuvem.publicar_decisao(coordenacao)
+        if self.outbox is not None:
+            self.outbox.publicar_agora(coordenacao)
 
         self._em_paralelo(
             lambda participante: self._entregar_decisao(coordenacao, participante),
@@ -214,6 +218,9 @@ class Coordenador:
                 coordenacao["decisao"] = "ABORT"
                 coordenacao["estado"] = "DECIDIDA"
                 mudou = True
+
+                if self.outbox is not None:
+                    self.outbox.registrar(coordenacao)
 
                 self.registro.registrar(
                     "2PC_ABORTO_PRESUMIDO",

@@ -9,6 +9,7 @@ import criarServicoBully from './services/bullyService.js';
 import criarCoordenador from './services/coordenador.js';
 import RegistroEventos from './services/eventLog.js';
 import criarEventosNuvem from './services/eventosNuvem.js';
+import criarOutbox from './services/outbox.js';
 import criarParticipante from './services/participante.js';
 import RelogioVetorial from './services/vectorClock.js';
 
@@ -28,8 +29,9 @@ const estado = new EstadoDuravel(idAgencia);
 const relogio = new RelogioVetorial(idAgencia, config.NUMERO_AGENCIAS);
 const registro = new RegistroEventos(`agencia-${idAgencia}`);
 const bully = criarServicoBully(idAgencia, relogio, registro);
-const eventosNuvem = criarEventosNuvem({ idAgencia, relogio, registro });
-const coordenador = criarCoordenador({ idAgencia, relogio, registro, estado, eventosNuvem });
+const eventosNuvem = criarEventosNuvem({ idAgencia });
+const outbox = criarOutbox({ relogio, registro, estado, eventosNuvem });
+const coordenador = criarCoordenador({ idAgencia, relogio, registro, estado, outbox });
 const participante = criarParticipante({ idAgencia, relogio, registro, estado });
 
 coordenador.recuperar();
@@ -52,6 +54,7 @@ app.listen(escutar, () => {
     console.log(`Agência ${idAgencia} no ar na porta ${escutar}`);
     participante.iniciarResolucao();
     coordenador.iniciarReentrega();
+    outbox.iniciar();
     bully.iniciarEleicao();
     bully.iniciarHeartbeat();
 });
