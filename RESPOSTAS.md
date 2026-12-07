@@ -1230,3 +1230,21 @@ Outras diferenças que o emulador esconde:
 - **Latência e _cold start_.** Na AWS, o tempo de partida depende do runtime, do tamanho do pacote e da região, e a rede entre os serviços tem latência real. O timeout de 2 s da publicação, calibrado no LocalStack, pode ser curto ou longo demais.
 - **Custos.** O LocalStack não cobra nada. Na AWS, cada publicação, mensagem, invocação, objeto armazenado e leitura no DynamoDB tem preço. O _retry loop_ da Questão 2, sem `batchItemFailures`, viraria uma conta inesperada.
 - **Detalhes de comportamento.** O próprio LocalStack mudou entre versões: nesta, o `awslocal` foi descontinuado em favor do `lstk`, e o `restart` preservou a tabela do DynamoDB mesmo com `persistence: disabled`, o que exigiu `--force-recreate`. Na AWS, regras como consistência, ordem de entrega no SQS e URLs do API Gateway (`execute-api` em vez de `_user_request_`) têm detalhes próprios.
+
+## Continuidade dos sprints anteriores
+
+O checklist do Sprint 4 pede que JWT, frontend web, mensageria, Bully e app Flutter continuem funcionando. Antes da entrega, as três agências Flask foram executadas com o código final e uma bateria de chamadas percorreu as funcionalidades dos quatro sprints. Todas responderam como esperado:
+
+| Sprint | Funcionalidade                         | Resultado observado                                                                    |
+| :----: | -------------------------------------- | -------------------------------------------------------------------------------------- |
+|   1    | Login, cadastro e abertura de contas   | `201` para o usuário e para as contas, já com `reservado` e `disponivel`               |
+|   1    | JWT nas rotas de conta                 | `401` sem token; `200` com token válido                                                |
+|   1    | Depósito, saque e transferência local  | `200`, com o saldo atualizado; a transferência local passa pelo 2PC e devolve `txId`  |
+|   1    | ⭐ Extrato consolidado                 | `200`, reunindo as contas das três agências pela rota interna com token de serviço     |
+|   3    | Sincronização offline                  | `200` com o vetor atual e `409` com o vetor antigo, devolvendo o estado da conta       |
+|   3    | Bully                                  | Agência 2 eleita líder; `GET /bully/lider` continua público                            |
+|   4    | Rotas internas                         | `401` sem o `x-token-interno`                                                          |
+
+**Frontend e app.** Os dois clientes não precisaram mudar. Eles já mostravam o campo `erro` de qualquer resposta fora de `2xx`, então o `422` do ABORT e o `503` sem líder aparecem com a mensagem devolvida pela API, como pede a seção 2.2. A única diferença é a porta: com as agências no Docker Compose, os clientes precisam apontar para 4000 a 4002, como explica o `README.md`.
+
+**Mensageria do Sprint 2.** A transferência entre agências deixou de usar o RabbitMQ, e isso é intencional: o roteiro do Sprint 4 substitui o fluxo "debita e publica" pelo 2PC, que garante a atomicidade que a mensageria não garantia (Parte C, Questão 4). Com isso, a confirmação de entrega com estorno, funcionalidade adicional do Sprint 2, também deixou de ser necessária: o 2PC não debita sem creditar, então não há o que estornar. O módulo `mensageria.py` foi mantido no repositório como registro daquela etapa, sem uso, e a variável `RABBITMQ_URL` deixou de ser obrigatória.

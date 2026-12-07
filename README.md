@@ -1,6 +1,6 @@
 # ICEIBank
 
-Um banco distribuído em três agências independentes, onde cada agência é um serviço REST autônomo, dono de uma partição das contas, que troca mensagens com as demais por um broker para concluir transferências e ordena os eventos do sistema com relógio vetorial.
+Um banco distribuído em três agências independentes, onde cada agência é um serviço REST autônomo, dono de uma partição das contas, que roda em container com estado persistido em disco, elege uma líder pelo algoritmo de Bully, conclui transferências entre agências por Two-Phase Commit coordenado por essa líder e ordena os eventos do sistema com relógio vetorial. Cada decisão gera um comprovante em uma nuvem AWS emulada pelo LocalStack, com SNS, SQS, Lambda, S3, DynamoDB e API Gateway.
 
 ![License](https://img.shields.io/badge/License-MIT-red?style=for-the-badge&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white)
@@ -13,8 +13,10 @@ Um banco distribuído em três agências independentes, onde cada agência é um
 ![SQLite](https://img.shields.io/badge/SQLite-offline--first-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![JWT](https://img.shields.io/badge/Auth-JWT-D63AFF?style=for-the-badge&logo=jsonwebtokens&logoColor=white)
 ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-Pub%2FSub-FF6600?style=for-the-badge&logo=rabbitmq&logoColor=white)
-![Conceito](https://img.shields.io/badge/Sistemas_Distribuídos-Consenso_e_Relógio_Vetorial-555555?style=for-the-badge)
-![Status](https://img.shields.io/badge/Sprint_3-Concluído-brightgreen?style=for-the-badge)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![LocalStack](https://img.shields.io/badge/LocalStack-AWS_emulada-232F3E?style=for-the-badge&logo=amazonwebservices&logoColor=white)
+![Conceito](https://img.shields.io/badge/Sistemas_Distribuídos-Transações_Distribuídas_e_2PC-555555?style=for-the-badge)
+![Status](https://img.shields.io/badge/Sprint_4-Concluído-brightgreen?style=for-the-badge)
 ![Repo Size](https://img.shields.io/github/repo-size/arturbomtempo-learning/iceibank?style=for-the-badge)
 ![Last Commit](https://img.shields.io/github/last-commit/arturbomtempo-learning/iceibank?style=for-the-badge)
 
@@ -22,9 +24,11 @@ Um banco distribuído em três agências independentes, onde cada agência é um
 
 ## 🚧 Status do Projeto
 
-Sprints 1, 2 e 3 concluídas. As três agências rodam simultaneamente com partição de contas, relógio vetorial, transferências entre agências por mensageria assíncrona com RabbitMQ e autenticação e autorização via JWT. Desde o Sprint 3, elas também elegem uma líder entre si pelo algoritmo de Bully, detectam sozinhas a queda dela com heartbeat e failover automático, e aceitam a sincronização de operações feitas offline, detectando conflitos pelo relógio vetorial.
+Os quatro sprints estão concluídos. As três agências rodam simultaneamente com partição de contas, relógio vetorial e autenticação e autorização via JWT. Desde o Sprint 3, elas elegem uma líder entre si pelo algoritmo de Bully, detectam sozinhas a queda dela com heartbeat e failover automático, e aceitam a sincronização de operações feitas offline, detectando conflitos pelo relógio vetorial.
 
-Dois clientes consomem a mesma API: o **frontend web** em Vue e o **app mobile** em Flutter, com o fluxo bancário completo, um painel que mostra a líder atual em tempo real e o modo offline-first, com armazenamento local, fila de operações pendentes e sincronização automática ao reconectar. Cada sprint tem sua funcionalidade adicional: o extrato consolidado no Sprint 1, a confirmação de entrega com estorno automático no Sprint 2 e o indicador de agências ativas no app do Sprint 3. As evidências de teste e as respostas conceituais de cada sprint estão registradas no repositório.
+O Sprint 4 tornou as transferências **atômicas**. A líder eleita deixou de ser informativa e passou a coordenar cada transferência entre agências pelo protocolo **Two-Phase Commit (2PC)**, com reserva de fundos, voto e decisão gravados em disco, reentrega de decisões e aborto presumido. As agências passaram a rodar em **containers do Docker Compose**, com o estado persistido em volumes e as rotas internas protegidas por um token compartilhado. Fora do caminho crítico, cada decisão é publicada em uma **nuvem AWS emulada pelo LocalStack**, onde uma função serverless gera o comprovante no S3 e no DynamoDB, e uma segunda função o devolve por uma API.
+
+Dois clientes consomem a mesma API: o **frontend web** em Vue e o **app mobile** em Flutter, com o fluxo bancário completo, um painel que mostra a líder atual em tempo real e o modo offline-first, com armazenamento local, fila de operações pendentes e sincronização automática ao reconectar. Cada sprint tem sua funcionalidade adicional: o extrato consolidado no Sprint 1, a confirmação de entrega com estorno automático no Sprint 2, o indicador de agências ativas no app do Sprint 3 e o outbox de comprovantes no Sprint 4. As evidências de teste e as respostas conceituais de cada sprint estão registradas no repositório.
 
 São quatro sprints ao longo do semestre: cada um parte do código do anterior e adiciona um novo conceito de Sistemas Distribuídos.
 
@@ -42,21 +46,27 @@ São quatro sprints ao longo do semestre: cada um parte do código do anterior e
         - [Sprint 1: extrato consolidado](#sprint-1-extrato-consolidado)
         - [Sprint 2: confirmação de entrega com estorno automático](#sprint-2-confirmação-de-entrega-com-estorno-automático)
         - [Sprint 3: indicador de agências ativas](#sprint-3-indicador-de-agências-ativas)
+        - [Sprint 4: outbox de comprovantes](#sprint-4-outbox-de-comprovantes)
     - [🛠 Tecnologias Utilizadas](#-tecnologias-utilizadas)
     - [🏗 Arquitetura](#-arquitetura)
         - [Backend: as três agências](#backend-as-três-agências)
         - [Frontend: o internet banking](#frontend-o-internet-banking)
+        - [Nuvem: comprovantes no LocalStack](#nuvem-comprovantes-no-localstack)
         - [Mobile: o app Flutter](#mobile-o-app-flutter)
         - [Sobre a pasta `agencia-express`](#sobre-a-pasta-agencia-express)
     - [⚙️ Instalação e Execução](#️-instalação-e-execução)
         - [Pré-requisitos](#pré-requisitos)
         - [📦 Passo 1: clonar e preparar o backend](#-passo-1-clonar-e-preparar-o-backend)
-        - [🏦 Passo 2: subir as três agências](#-passo-2-subir-as-três-agências)
+        - [🐳 Passo 2: subir as agências com Docker Compose (recomendado)](#-passo-2-subir-as-agências-com-docker-compose-recomendado)
+        - [☁️ Passo 2.1: subir a nuvem local (LocalStack)](#️-passo-21-subir-a-nuvem-local-localstack)
+        - [🏦 Alternativa: subir as três agências sem Docker](#-alternativa-subir-as-três-agências-sem-docker)
         - [💻 Passo 3: subir o frontend](#-passo-3-subir-o-frontend)
         - [🛑 Como parar](#-como-parar)
         - [🔑 Passo 4: primeiro acesso](#-passo-4-primeiro-acesso)
         - [📱 Passo 5: rodar o app mobile](#-passo-5-rodar-o-app-mobile)
         - [🕒 Linha do tempo unificada](#-linha-do-tempo-unificada)
+        - [🔍 Estado das transações 2PC](#-estado-das-transações-2pc)
+        - [🧪 Testes de falha](#-testes-de-falha)
         - [🧯 Problemas comuns](#-problemas-comuns)
     - [🔌 Endpoints da API](#-endpoints-da-api)
     - [📂 Estrutura de Pastas](#-estrutura-de-pastas)
@@ -64,6 +74,7 @@ São quatro sprints ao longo do semestre: cada um parte do código do anterior e
         - [Sprint 1](#sprint-1)
         - [Sprint 2](#sprint-2)
         - [Sprint 3](#sprint-3)
+        - [Sprint 4](#sprint-4)
     - [📖 Referências](#-referências)
     - [🤖 Uso Responsável de IA](#-uso-responsável-de-ia)
     - [🙏 Agradecimentos](#-agradecimentos)
@@ -78,20 +89,22 @@ O **ICEIBank** é um banco simplificado dividido em agências, desenvolvido como
 
 O ponto de partida é uma decisão de arquitetura: as contas são **particionadas**, não replicadas. Cada conta pertence a exatamente uma agência, determinada pela regra `número_da_conta % 3`. A conta 0 vive na Agência 0, a conta 1 na Agência 1, a conta 2 na Agência 2, a conta 3 volta para a Agência 0, e assim por diante. Nenhuma agência conhece as contas das outras.
 
-Essa escolha é o que dá sentido a tudo o mais. Uma transferência entre contas da mesma agência é resolvida internamente, na memória do processo. Já uma transferência entre agências exige que a agência de origem debite localmente e publique uma mensagem para a agência de destino creditar. Duas máquinas diferentes, dois relógios diferentes, uma operação só.
+Essa escolha é o que dá sentido a tudo o mais. Uma transferência entre contas da mesma agência envolve um único dono. Já uma transferência entre agências exige que duas agências diferentes, com dois relógios diferentes, concordem sobre uma operação só: o débito em uma e o crédito na outra precisam acontecer juntos, ou não acontecer.
 
 É aí que entram os conceitos centrais do projeto. O Sprint 1 trouxe o **relógio lógico de Lamport**, e o Sprint 2 o substituiu pelo **relógio vetorial**: em vez de um contador único por agência, cada uma passa a manter um contador por agência, o que permite afirmar com certeza se dois eventos são causalmente relacionados ou concorrentes, distinção que o Lamport não conseguia fazer. Todo evento do sistema é registrado em log com seu timestamp vetorial, e um script mescla os logs das três agências em uma linha do tempo única, apontando os pares concorrentes.
 
 O projeto também expõe, de forma deliberada, as limitações de cada etapa. No Sprint 1, se a agência de destino caísse no meio de uma transferência, o débito já aplicado não era revertido. A mensageria do Sprint 2 resolveu a entrega, porque a mensagem fica retida na fila e é entregue quando a agência volta, e a confirmação de entrega resolveu o crédito que falha no destino, porque a origem recebe o desfecho e devolve o valor. O que ainda falta é **atomicidade**: o estorno é uma compensação posterior, não uma transação única, não há controle de idempotência para mensagens reentregues, e se a publicação no broker falhar depois do débito, o valor fica debitado sem chegar ao destino. Essas lacunas não são escondidas, elas são registradas no log e documentadas, porque resolvê-las de verdade é o tema do Sprint 4, com transações distribuídas.
 
-O Sprint 3 segue a mesma linha. A líder eleita pelo Bully ainda é só **informativa**: nenhuma operação passa por ela, papel que ela assume no Sprint 4, coordenando o 2PC. E a detecção de conflito offline-first é propositalmente simples: como o vetor é da agência, e não da conta, qualquer evento na agência conta como mudança, inclusive em outra conta. O app não resolve o conflito sozinho: mostra o saldo real e deixa a pessoa decidir.
+O Sprint 3 segue a mesma linha. A líder eleita pelo Bully era só **informativa**: nenhuma operação passava por ela. E a detecção de conflito offline-first é propositalmente simples: como o vetor é da agência, e não da conta, qualquer evento na agência conta como mudança, inclusive em outra conta. O app não resolve o conflito sozinho: mostra o saldo real e deixa a pessoa decidir.
 
-| Sprint | Conceito de Sistemas Distribuídos             |   Situação   |
-| :----: | --------------------------------------------- | :----------: |
-| **1**  | **Relógio lógico de Lamport**                 | ✅ Concluído |
-| **2**  | **Relógio vetorial e mensageria**             | ✅ Concluído |
-| **3**  | **Consenso (eleição de líder) e app Flutter** | ✅ Concluído |
-|   4    | Transações distribuídas (2PC/Saga)            |  Planejado   |
+O Sprint 4 fecha a lacuna de atomicidade. A transferência entre agências passa a ser coordenada pela líder com o **Two-Phase Commit**: na primeira fase, cada agência envolvida reserva o valor e grava em disco a promessa de que consegue concluir; só se todas votarem SIM a líder decide COMMIT, e grava essa decisão antes de comunicá-la. Assim, o débito nunca acontece sem o crédito, mesmo com quedas no meio do caminho, e a mensageria e o estorno do Sprint 2 deixam de ser necessários. O preço também é exposto de propósito: enquanto a coordenadora está fora do ar, os participantes que já votaram ficam **bloqueados**, com o dinheiro reservado, porque não podem decidir sozinhos. Esse bloqueio foi provocado e documentado nos testes de falha.
+
+| Sprint | Conceito de Sistemas Distribuídos               |   Situação   |
+| :----: | ----------------------------------------------- | :----------: |
+| **1**  | **Relógio lógico de Lamport**                   | ✅ Concluído |
+| **2**  | **Relógio vetorial e mensageria**               | ✅ Concluído |
+| **3**  | **Consenso (eleição de líder) e app Flutter**   | ✅ Concluído |
+| **4**  | **Transações distribuídas (2PC) e nuvem local** | ✅ Concluído |
 
 ---
 
@@ -149,29 +162,41 @@ Como o simulador do iOS não tem modo avião, a falta de conexão desse trecho f
 
 **Relógio vetorial.** Implementa as três regras do algoritmo: incremento da própria posição a cada evento local, incremento e envio do vetor junto da mensagem, e `max` posição a posição seguido de incremento da própria posição ao receber. O vetor é protegido por lock, já que o servidor atende requisições em múltiplas threads.
 
-**Mensageria entre agências.** A transferência entre agências deixou de ser uma chamada HTTP direta e passa por uma exchange `topic` do RabbitMQ chamada `iceibank.eventos`, com uma fila durável por agência e routing key `agencia.<id>.creditar`. A agência de origem publica e segue adiante, sem precisar saber se o destino está no ar, e o consumidor roda em uma thread separada do servidor HTTP.
+**Transferências atômicas com Two-Phase Commit.** Toda transferência é coordenada pela agência líder. Na fase 1, a coordenadora pede, em paralelo, que a agência da origem prepare o débito e a do destino prepare o crédito. Cada uma verifica se consegue concluir, **reserva** o valor no caso do débito, grava a promessa em disco e só então vota SIM; quem não consegue vota NAO com o motivo, e quem não responde em 2 segundos conta como NAO. Na fase 2, a coordenadora decide COMMIT só se todos votaram SIM, grava a decisão em disco e a comunica. O cliente recebe `200` no COMMIT e `422` com os motivos no ABORT, e o débito nunca acontece sem o crédito.
 
-**Confirmação de entrega com estorno automático.** Depois de processar um crédito remoto, a agência de destino publica o desfecho em `agencia.<origem>.confirmacao`, e a origem consome essa resposta. Quando o crédito falha, por exemplo porque a conta de destino não existe, a origem devolve o valor à conta de origem e registra `TRANSFERENCIA_ESTORNADA`, aplicando o padrão Saga com transação compensatória. É o que impede o dinheiro de desaparecer quando a outra ponta não consegue concluir. Detalhes em [Funcionalidades Adicionais](#sprint-2-confirmação-de-entrega-com-estorno-automático).
+**Recuperação de falhas.** Cada peça do protocolo sobrevive a quedas. A coordenadora reentrega a cada 3 segundos as decisões ainda não confirmadas e, ao reiniciar, aplica o **aborto presumido** às transações que não chegaram a ser decididas. Um participante que votou SIM e perdeu o contato com a coordenadora fica em dúvida e consulta `GET /2pc/status/<txId>` a cada 3 segundos, sem nunca decidir sozinho. Preparar e decidir são **idempotentes**, então mensagens repetidas não movem dinheiro duas vezes. Quatro pontos de falha podem ser injetados por variável de ambiente, para derrubar uma agência no momento exato do protocolo.
 
-**Registro de eventos auditável.** Toda operação gera uma linha em `data/eventos-agencia-N.jsonl` com o tipo do evento, o timestamp vetorial, a hora de parede e os detalhes. Dezesseis tipos de evento são registrados, das operações bancárias, de `CRIAR_CONTA` a `TRANSFERENCIA_ESTORNADA`, às etapas da eleição, de `ELEICAO_INICIADA` a `LIDER_NAO_RESPONDEU`, além de `SINCRONIZACAO_OFFLINE`.
+**Persistência com escrita atômica.** As contas, as reservas e o estado do 2PC ficam em um arquivo JSON por agência, gravado em um arquivo temporário, forçado ao disco com `fsync` e renomeado com `os.replace`, que é atômico. Uma queda no meio da gravação deixa o arquivo antigo intacto, nunca um arquivo pela metade. O saldo passa a ter três números: `saldo`, `reservado` e `disponivel`, e saques e transferências só usam o disponível.
 
-**Eleição de líder pelo algoritmo de Bully.** Ao subir, cada agência envia uma mensagem de eleição às agências de id maior. Se nenhuma responder, ela se declara líder e anuncia o resultado a todas; se alguma responder, essa assume a eleição. O resultado é sempre a agência de maior id entre as ativas, e toda mensagem carrega o vetor do relógio vetorial, então a eleição também aparece na linha do tempo causal. A cada 3 segundos, cada agência faz um heartbeat: consulta a líder que conhece e, se ela não responder em 1 segundo, registra `LIDER_NAO_RESPONDEU`, esquece a líder antiga e inicia uma nova eleição. Assim a queda da líder é resolvida sem intervenção manual, e uma agência que volta ao ar com id maior retoma a liderança. Por enquanto a líder é só informativa: no Sprint 4 ela passa a coordenar as transações distribuídas.
+**Agências em containers.** O `docker-compose.yml` sobe as três agências a partir da mesma imagem, cada uma com o seu `AGENCIA_ID`, a sua porta e o seu volume nomeado, além de um volume compartilhado com os usuários. Com `restart: on-failure`, o Docker reinicia sozinho a agência que cai, e o estado continua no volume.
+
+**Rotas internas protegidas.** As rotas que só as agências usam entre si, do Bully e do 2PC, exigem o cabeçalho `x-token-interno` com um segredo compartilhado, recusando qualquer outra chamada com `401`. A única exceção é `GET /bully/lider`, mantida pública para o app e o frontend.
+
+**Comprovantes na nuvem, fora do caminho crítico.** Depois de cada decisão, a coordenadora publica o resultado em um tópico SNS. O SNS entrega em uma fila SQS, que dispara a função Lambda `gerar-comprovante`, e ela grava o comprovante no S3 e um índice no DynamoDB, de forma idempotente e com `batchItemFailures`. Uma segunda função, `consultar-comprovante`, devolve o comprovante pelo `txId` através de um API Gateway. Se a nuvem estiver fora do ar, a transferência conclui do mesmo jeito. ⭐ Com o outbox, o comprovante é gerado assim que a nuvem volta.
+
+**Registro de eventos auditável.** Toda operação gera uma linha em `data/eventos-agencia-N.jsonl` com o tipo do evento, o timestamp vetorial, a hora de parede e os detalhes. São registradas as operações bancárias, como `CRIAR_CONTA` e `SINCRONIZACAO_OFFLINE`, as etapas da eleição, de `ELEICAO_INICIADA` a `LIDER_NAO_RESPONDEU`, cada passo do 2PC, de `2PC_INICIO` a `2PC_CONCLUIDA`, incluindo `2PC_ABORTO_PRESUMIDO` e `2PC_BLOQUEADA_AGUARDANDO_COORDENADOR`, e as publicações na nuvem, com `NUVEM_EVENTO_PUBLICADO`, `NUVEM_EVENTO_REPUBLICADO` e `NUVEM_PUBLICACAO_FALHOU`.
+
+**Eleição de líder pelo algoritmo de Bully.** Ao subir, cada agência envia uma mensagem de eleição às agências de id maior. Se nenhuma responder, ela se declara líder e anuncia o resultado a todas; se alguma responder, essa assume a eleição. O resultado é sempre a agência de maior id entre as ativas, e toda mensagem carrega o vetor do relógio vetorial, então a eleição também aparece na linha do tempo causal. A cada 3 segundos, cada agência faz um heartbeat: consulta a líder que conhece e, se ela não responder em 1 segundo, registra `LIDER_NAO_RESPONDEU`, esquece a líder antiga e inicia uma nova eleição. Assim a queda da líder é resolvida sem intervenção manual, e uma agência que volta ao ar com id maior retoma a liderança. Desde o Sprint 4, a líder é quem coordena as transferências entre agências, e um anúncio de líder com id menor que o da própria agência é recusado.
+
+**Mensageria entre agências (Sprint 2).** No Sprint 2, a transferência entre agências passava por uma exchange `topic` do RabbitMQ chamada `iceibank.eventos`, com uma fila durável por agência, e a **confirmação de entrega com estorno automático** aplicava o padrão Saga quando o crédito falhava no destino. No Sprint 4, esse fluxo foi substituído pelo 2PC, que garante a atomicidade que a compensação posterior não garantia. O módulo `mensageria.py` continua no repositório como registro dessa etapa, mas não é mais usado. A comparação entre as duas abordagens está na Parte C do Sprint 4 no [`RESPOSTAS.md`](RESPOSTAS.md).
 
 **Linha do tempo causal.** O script `mesclar_logs.py` lê os logs das três agências, monta uma linha do tempo única por hora de parede e compara os vetores par a par, listando explicitamente os eventos concorrentes e separando-os dos causalmente ordenados.
+
+**Observabilidade das transações.** O script `transacoes.py` consulta `GET /2pc/transacoes` nas três agências e mostra, para cada uma, as transações que ela conhece: quem coordenou, em que estado está cada participante e se o comprovante já foi publicado. É o que permite ver um bloqueio do 2PC acontecendo, com os participantes em `PREPARADO` e a coordenadora fora do ar.
 
 **Sincronização offline-first com detecção de conflito.** A consulta de saldo devolve também o vetor atual da agência, que o app guarda junto da conta. Uma operação feita offline volta depois por `POST /contas/<id>/sincronizar`, levando esse vetor como `vetorConhecido`. A agência compara os dois vetores com a mesma lógica do `mesclar_logs.py`: se forem iguais, nada mudou desde a última leitura e o depósito ou saque é aplicado, registrando `SINCRONIZACAO_OFFLINE`. Se o vetor da agência avançou, ela não aplica a operação às cegas e responde `409` com o estado atual da conta e o vetor novo, para o app decidir o que fazer.
 
 **API REST em arquitetura MVC.** Rotas, controllers e services separados, com CRUD de contas, depósito, saque e transferências.
 
-**Transferências locais e entre agências.** O frontend não precisa saber a diferença: envia origem, destino e valor, e o backend decide se resolve internamente ou se publica a operação para a agência de destino. A resposta informa qual dos dois casos ocorreu.
+**Transferências locais e entre agências.** O frontend não precisa saber a diferença: envia origem, destino e valor para a agência da conta de origem, e ela encaminha o pedido para a líder, que coordena o 2PC. A resposta traz o `txId`, o resultado e, no ABORT, os motivos de cada agência.
 
-**Resiliência a agências fora do ar.** Se a agência de destino estiver desligada, a transferência não falha: a mensagem fica retida na fila durável e é entregue quando ela volta. Falhas que não podem ser resolvidas, como um estorno para uma conta que já não existe, geram eventos próprios (`CREDITO_REMOTO_FALHOU`, `ESTORNO_FALHOU`), deixando o problema visível em vez de mascarado.
+**Resiliência a agências fora do ar.** Se uma agência envolvida estiver desligada, ela não vota a tempo, e a transferência é abortada sem efeito residual: a reserva é liberada e nenhum saldo muda. Se a líder estiver fora do ar, a agência que recebeu o pedido responde `503`. Os cinco cenários de falha do roteiro foram executados, e em todos a soma dos saldos se manteve e nenhuma reserva ficou presa.
 
 **Autenticação com JWT.** Login com usuário e senha (guardada em hash), token assinado com expiração de uma hora, e todas as rotas de conta protegidas. Token ausente, inválido ou expirado é recusado com HTTP 401.
 
 **Autorização em três camadas.** Além de autenticar, o sistema verifica permissões: papel de gerente para abrir contas e cadastrar correntistas, posse do recurso para movimentar uma conta específica, e um tipo de token separado para as chamadas internas entre agências. Falhas de permissão respondem com HTTP 403, distinguindo "não sei quem você é" de "sei quem você é, mas você não pode".
 
-**Token de serviço para comunicação interna.** A chamada HTTP entre agências, usada pelo extrato consolidado, não reutiliza o token de sessão da pessoa. A agência que chama gera um token próprio, de curtíssima duração e sem identidade de usuário, seguindo o princípio de menor privilégio.
+**Token de serviço para o extrato consolidado.** A chamada HTTP entre agências usada pelo extrato consolidado não reutiliza o token de sessão da pessoa. A agência que chama gera um token próprio, de curtíssima duração e sem identidade de usuário, seguindo o princípio de menor privilégio.
 
 **Frontend web completo.** Internet banking em Vue com login, visão consolidada de saldos, depósito, saque, transferências, cadastro de correntistas e abertura de contas, com tratamento visível de todos os erros retornados pela API. Inclui página inicial pública, tema claro e escuro e uma página de identidade visual (`/identidade-visual`) que documenta o design system: logo, cores, tipografia, mascote, componentes e regras de escrita.
 
@@ -241,6 +266,8 @@ Com a mensageria, a agência de origem passou a debitar, publicar e nunca mais s
 
 A infraestrutura não precisou de fila nova: a chave de confirmação é vinculada à mesma `fila-agencia-<id>` que já existia. A limitação conhecida é a falta de idempotência, já que uma confirmação negativa reentregue pelo broker aplicaria o estorno duas vezes. A análise completa está no [`RESPOSTAS.md`](RESPOSTAS.md).
 
+No Sprint 4, a transferência passou a usar o 2PC, que não debita sem creditar e torna o estorno desnecessário. A confirmação de entrega ficou registrada como a solução de compensação daquela etapa.
+
 ### Sprint 3: indicador de agências ativas
 
 O painel de liderança do app mostrava a líder segundo uma única agência. O **indicador de agências ativas** consulta as 3 em paralelo a cada ciclo e mostra, para cada uma, se está no ar, o tempo de resposta e qual líder ela reconhece.
@@ -254,6 +281,19 @@ O painel de liderança do app mostrava a líder segundo uma única agência. O *
 
 Cada agência que responde emite um pulso no próprio nó, e as ligações entre agências ativas ficam verdes. É a forma de ver o consenso do Bully acontecendo, inclusive o momento em que ele ainda não existe. A análise completa está no [`RESPOSTAS.md`](RESPOSTAS.md).
 
+### Sprint 4: outbox de comprovantes
+
+O comprovante de cada transferência era publicado uma única vez, e o evento só existia em memória. Os testes mostraram três situações em que ele se perdia: a coordenadora caindo entre decidir e publicar, o aborto presumido, que nunca publicava, e a nuvem fora do ar no momento da publicação. O **padrão outbox** (_transactional outbox_) fecha essas três lacunas.
+
+**Como funciona.** O evento do comprovante é gravado dentro da coordenação, **na mesma escrita atômica que grava a decisão**, com `eventoPublicado: false`. Decisão e evento pendente passam a existir juntos ou não existem. Logo depois, uma primeira tentativa de publicação roda em segundo plano. Se falhar, um relay varre a cada 5 segundos os eventos pendentes e tenta de novo, até o SNS confirmar, e só então marca o evento como publicado. Antes de publicar, ele confere se o tópico tem assinantes, para não marcar como entregue um evento que ninguém vai receber.
+
+```
+agencia-2-1 | NUVEM_PUBLICACAO_FALHOU   {'txId': '88ff24b1-...', 'erro': 'EndpointConnectionError'}
+agencia-2-1 | NUVEM_EVENTO_REPUBLICADO  {'txId': '88ff24b1-...', 'resultado': 'COMMIT'}
+```
+
+Nas evidências, uma transferência feita com o LocalStack parado ganhou o comprovante assim que a nuvem voltou, e as duas quedas da coordenadora, antes e depois de decidir, também geraram comprovante. A entrega é "pelo menos uma vez", e as duplicatas são absorvidas pela idempotência da Lambda. A implementação é igual no backend Flask e na referência em Express, e a análise completa está no [`RESPOSTAS.md`](RESPOSTAS.md).
+
 ---
 
 ## 🛠 Tecnologias Utilizadas
@@ -265,11 +305,23 @@ Cada agência que responde emite um pulso no próprio nó, e as ligações entre
 | Python        |    3.14     | Linguagem escolhida para a entrega                                     |
 | Flask         |    3.1.3    | Framework web que expõe a API REST de cada agência                     |
 | PyJWT         |   2.13.0    | Geração e validação dos tokens JWT                                     |
-| Requests      |   2.34.2    | Chamadas HTTP entre agências na rota interna do extrato consolidado    |
-| pika          |    1.4.4    | Cliente do RabbitMQ para publicar e consumir mensagens entre agências  |
+| Requests      |   2.34.2    | Chamadas HTTP entre agências: 2PC, Bully e extrato consolidado         |
+| boto3         |   1.44.10   | SDK da AWS: publicação das decisões no SNS e funções Lambda em Python  |
+| pika          |    1.4.4    | Cliente do RabbitMQ da mensageria do Sprint 2 (não usado desde o 4)    |
 | Flask-Cors    |    6.0.5    | Autoriza o frontend, que roda em outra origem, a consumir a API        |
 | python-dotenv |    1.2.3    | Carrega a chave secreta a partir do `.env`, fora do controle de versão |
 | Werkzeug      | (via Flask) | Hash das senhas com pbkdf2                                             |
+
+**Infraestrutura e nuvem**
+
+| Tecnologia     |      Versão       | Papel no projeto                                                         |
+| -------------- | :---------------: | ------------------------------------------------------------------------ |
+| Docker Compose |        v2         | Sobe as 3 agências em containers, com volumes e reinício automático      |
+| LocalStack     |     2026.11.2     | Emulador da AWS, rodando em um container com o perfil `nuvem` do compose |
+| SNS e SQS      |  (no LocalStack)  | Tópico das decisões e fila que aciona a geração de comprovantes          |
+| Lambda         | Node 20 e Py 3.12 | `gerar-comprovante` em Node.js e `consultar-comprovante` em Python       |
+| S3 e DynamoDB  |  (no LocalStack)  | Comprovante completo em JSON e índice por `txId`                         |
+| API Gateway    |  (no LocalStack)  | Expõe `GET /comprovantes/{txId}`                                         |
 
 **Frontend**
 
@@ -297,7 +349,7 @@ Cada agência que responde emite um pulso no próprio nó, e as ligações entre
 | path                   |  1.9   | Monta o caminho do arquivo do banco local                               |
 | flutter_localizations  |  SDK   | Textos e formatos do sistema em português                               |
 
-A escolha de **Python com Flask** atende à exigência do roteiro, que permite Java ou Python e proíbe a entrega em Node.js. O **Vue** foi escolhido no frontend, cuja tecnologia era livre. No app, o **Flutter** é obrigatório pelo roteiro, e a regra foi usar o mínimo de pacotes de terceiros: fora o `flutter_secure_storage` e o `sqflite`, todos são da própria equipe do Flutter e do Dart. Gerenciamento de estado, navegação, injeção de dependências e animações usam só o que o Flutter já oferece.
+A escolha de **Python com Flask** atende à exigência do roteiro, que permite Java ou Python e proíbe a entrega em Node.js. A função `gerar-comprovante` usa o código Node.js do roteiro, e a `consultar-comprovante`, autoral, foi escrita em Python, a linguagem do backend. O **Vue** foi escolhido no frontend, cuja tecnologia era livre. No app, o **Flutter** é obrigatório pelo roteiro, e a regra foi usar o mínimo de pacotes de terceiros: fora o `flutter_secure_storage` e o `sqflite`, todos são da própria equipe do Flutter e do Dart. Gerenciamento de estado, navegação, injeção de dependências e animações usam só o que o Flutter já oferece.
 
 ---
 
@@ -305,27 +357,43 @@ A escolha de **Python com Flask** atende à exigência do roteiro, que permite J
 
 ### Backend: as três agências
 
-O ponto central é que **existe um único código-fonte**, executado três vezes com identidades diferentes. A variável de ambiente `AGENCIA_ID` define quem é quem, e a partir dela cada processo descobre sua porta e sua fatia de contas. Não há nenhum código específico por agência.
+O ponto central é que **existe um único código-fonte**, executado três vezes com identidades diferentes. A variável de ambiente `AGENCIA_ID` define quem é quem, e a partir dela cada processo descobre sua porta e sua fatia de contas. Não há nenhum código específico por agência. No Docker Compose, os três containers saem da mesma imagem e escutam nas portas 4000, 4001 e 4002; executadas fora do Docker, as agências usam 4035, 4036 e 4037.
 
 ```
-Agência 0 (porta 4035)      Agência 1 (porta 4036)      Agência 2 (porta 4037)
+cliente ──► agência da conta de origem ──► líder (Bully) coordena o 2PC
+                                              │  fase 1: preparar (reserva e voto)
+                                              │  fase 2: decidir (COMMIT ou ABORT)
+                                              ▼
+Agência 0 (4000)            Agência 1 (4001)            Agência 2 (4002, líder)
 contas 0, 3, 6, 9...        contas 1, 4, 7, 10...       contas 2, 5, 8, 11...
+volume dados-0              volume dados-1              volume dados-2
         │                            │                            │
-        ├──────── RabbitMQ: exchange topic iceibank.eventos ──────┤
-        │           (crédito remoto e confirmação de entrega)      │
-        │                                                          │
-        └──────────── HTTP + token de serviço ────────────────────┘
-                         (extrato consolidado)
+        └──── HTTP com x-token-interno: Bully e 2PC ──────────────┘
+        └──── HTTP com token de serviço: extrato consolidado ─────┘
+                                                                  │
+                         fora do caminho crítico, com outbox      ▼
+              SNS ──► SQS ──► Lambda gerar-comprovante ──► S3 e DynamoDB
+                                                                  ▲
+cliente ◄── API Gateway ◄── Lambda consultar-comprovante ─────────┘
 ```
 
 A organização interna segue MVC:
 
 - **`routes.py`** declara as rotas e, junto de cada uma, a proteção que ela exige. A política de acesso do sistema inteiro pode ser lida em um arquivo só.
 - **`controllers/`** recebem a requisição, validam a entrada, aplicam a regra de negócio e devolvem a resposta.
-- **`services/`** concentram o que não é HTTP: o relógio vetorial, a mensageria com o RabbitMQ, o registro de eventos, a emissão e validação de tokens e o repositório de usuários.
-- **`middlewares/`** guardam as três funções de proteção de rota, com nomes que dizem o que exigem: `requer_autenticacao`, `requer_admin` e `requer_servico`.
+- **`services/`** concentram o que não é HTTP: o relógio vetorial, o registro de eventos, a emissão e validação de tokens, o repositório de usuários e, desde o Sprint 4, o estado durável (`armazenamento.py`), o participante e o coordenador do 2PC, o cliente HTTP interno, a injeção de falhas, a publicação na nuvem e o outbox.
+- **`middlewares/`** guardam as funções de proteção de rota, com nomes que dizem o que exigem: `requer_autenticacao`, `requer_admin` e `requer_servico`, além de `requer_token_interno`, que protege as rotas do Bully e do 2PC.
 
-As contas ficam **em memória**, uma decisão do próprio roteiro: o foco da sprint é REST, particionamento e relógio lógico, não persistência. Isso significa que as contas somem quando uma agência é reiniciada. As credenciais, por outro lado, ficam em um arquivo compartilhado pelas três agências, porque um correntista cadastrado em uma delas precisa conseguir entrar e receber conta em qualquer outra.
+Até o Sprint 3, as contas ficavam **em memória**, uma decisão dos roteiros iniciais. Desde o Sprint 4, elas ficam **em disco**, no estado durável de cada agência, junto das reservas e das transações do 2PC, gravado com escrita atômica. No Docker, esse arquivo fica no volume da agência e sobrevive a reinícios e recriações do container. As credenciais ficam em um arquivo compartilhado pelas três agências, porque um correntista cadastrado em uma delas precisa conseguir entrar e receber conta em qualquer outra.
+
+### Nuvem: comprovantes no LocalStack
+
+A parte de nuvem segue o modelo **serverless**, ao lado das agências, que seguem o modelo de **containers**. Ela roda no LocalStack, um emulador das APIs da AWS em um container, ativado pelo perfil `nuvem` do compose. O script [`localstack/init.sh`](localstack/init.sh) cria todos os recursos: o tópico SNS `iceibank-transferencias-concluidas`, a fila SQS `comprovantes` inscrita nele, o bucket `iceibank-comprovantes`, a tabela `comprovantes`, as duas funções Lambda e o API Gateway.
+
+- **[`serverless/gerar-comprovante/index.mjs`](serverless/gerar-comprovante/index.mjs)**, em Node.js, é acionada pela fila em lotes de até 5 mensagens. Grava o comprovante no S3 e o índice no DynamoDB com `attribute_not_exists(txId)`, o que a torna idempotente, e devolve `batchItemFailures` para que só a mensagem que falhou volte à fila.
+- **[`serverless/consultar-comprovante/index.py`](serverless/consultar-comprovante/index.py)**, em Python, atende `GET /comprovantes/{txId}`: busca o índice no DynamoDB, responde `404` se a transação não existir e, se existir, devolve o comprovante completo lido do S3.
+
+A agência só depende da nuvem para gerar comprovantes, nunca para transferir: a publicação tem timeout curto, roda em segundo plano e, com o outbox, é tentada de novo até dar certo.
 
 ### Frontend: o internet banking
 
@@ -370,7 +438,7 @@ As decisões que mais pesaram:
 
 O roteiro traz o código de referência em **Node.js/Express** apenas como material didático, para que o aluno entenda a lógica com clareza, e proíbe explicitamente a entrega nessa linguagem.
 
-A pasta [`agencia-express/`](agencia-express/) contém essa implementação de referência, que reproduzi primeiro para validar os conceitos antes de partir para a entrega. Ela acompanha o roteiro até o Sprint 3, com relógio vetorial, mensageria pelo RabbitMQ, eleição pelo algoritmo de Bully e o endpoint de sincronização offline-first, mas não inclui as funcionalidades adicionais, que são autorais. **Ela não faz parte da entrega**: serviu como laboratório de estudo e está mantida no repositório apenas como registro do processo.
+A pasta [`agencia-express/`](agencia-express/) contém essa implementação de referência, que reproduzi primeiro para validar os conceitos antes de partir para a entrega. Ela acompanha o roteiro até o Sprint 4, com relógio vetorial, eleição pelo algoritmo de Bully, sincronização offline-first, estado durável, participante e coordenador do 2PC e publicação no SNS. Das funcionalidades adicionais, que são autorais, só o outbox do Sprint 4 foi replicado nela, para manter as duas versões do coordenador equivalentes. **Ela não faz parte da entrega**: serviu como laboratório de estudo e está mantida no repositório apenas como registro do processo.
 
 A entrega avaliável é a pasta [`agencia/`](agencia/), escrita em Python com Flask, junto do frontend em [`frontend/`](frontend/) e do app em [`app_mobile/`](app_mobile/).
 
@@ -378,21 +446,22 @@ A entrega avaliável é a pasta [`agencia/`](agencia/), escrita em Python com Fl
 
 ## ⚙️ Instalação e Execução
 
-O ICEIBank roda em **até 5 terminais simultâneos**: um para cada uma das três agências, mais um para o frontend e outro para o app mobile, se quiser usar os dois clientes. Essa separação não é detalhe de execução, é a essência do projeto: cada agência é um processo independente, com sua própria memória e seu próprio relógio lógico.
+Desde o Sprint 4, a forma recomendada de rodar as agências é o **Docker Compose**: um único comando sobe as três, cada uma em seu container, com o estado em volumes e reinício automático. A nuvem local, com o LocalStack, é opcional e entra com um perfil próprio do compose. Ainda é possível rodar as agências fora do Docker, em três terminais, como nos sprints anteriores.
 
-| Terminal | O que roda      | Porta |
-| :------: | --------------- | :---: |
-|    1     | Agência 0       | 4035  |
-|    2     | Agência 1       | 4036  |
-|    3     | Agência 2       | 4037  |
-|    4     | Frontend (Vite) | 5173  |
-|    5     | App mobile      |   -   |
+| Componente            | Como roda                    | Porta no Docker  | Porta sem Docker |
+| --------------------- | ---------------------------- | :--------------: | :--------------: |
+| Agências 0, 1 e 2     | Containers do Docker Compose | 4000, 4001, 4002 | 4035, 4036, 4037 |
+| LocalStack (opcional) | Container, perfil `nuvem`    |       4566       |        -         |
+| Frontend (Vite)       | Terminal próprio             |       5173       |       5173       |
+| App mobile            | Simulador ou emulador        |        -         |        -         |
 
 ### Pré-requisitos
 
-- **Python 3.10+** (o projeto foi desenvolvido com o 3.14)
+- **Docker Desktop** em execução (`docker --version` e `docker compose version` respondendo)
+- **Python 3.10+** (o projeto foi desenvolvido com o 3.14), para os scripts de observação e para rodar fora do Docker
 - **Node.js 22.18+ ou 24.12+** e npm, para o frontend
 - **Flutter 3.47+**, para o app mobile, com o **Xcode** (simulador do iOS, só no macOS) ou o **Android Studio** (emulador Android). O `flutter doctor` precisa passar sem erros na plataforma escolhida
+- Uma **conta no LocalStack** (plano gratuito Hobby) e o seu token de autenticação, só para a parte de nuvem
 - **Git**
 
 ### 📦 Passo 1: clonar e preparar o backend
@@ -402,7 +471,7 @@ git clone https://github.com/arturbomtempo-learning/iceibank.git
 cd iceibank/agencia
 ```
 
-Crie o ambiente virtual e instale as dependências:
+Crie o ambiente virtual e instale as dependências. Ele é usado pelos scripts de observação (`transacoes.py`, `mesclar_logs.py` e `historico_lideranca.py`) e pela execução sem Docker:
 
 ```bash
 # macOS e Linux
@@ -416,68 +485,92 @@ python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 ```
 
-Em seguida, crie o arquivo de variáveis de ambiente:
+O projeto usa **dois arquivos `.env`**, nenhum deles versionado:
+
+| Arquivo        | Quem lê                                 | O que guarda                                               |
+| -------------- | --------------------------------------- | ---------------------------------------------------------- |
+| `agencia/.env` | As agências (dentro e fora do Docker)   | `JWT_SECRET_KEY` e `TOKEN_INTERNO`                         |
+| `.env` (raiz)  | O Docker Compose, ao montar os serviços | `TOKEN_INTERNO`, `LOCALSTACK_AUTH_TOKEN` e `SNS_TOPIC_ARN` |
+
+Crie os dois a partir dos exemplos:
 
 ```bash
 # macOS e Linux
 cp .env.example .env
+cp ../.env.example ../.env
 ```
 
 ```powershell
 # Windows (PowerShell)
 Copy-Item .env.example .env
+Copy-Item ..\.env.example ..\.env
 ```
 
-O `.env` guarda a chave que assina os tokens JWT. Ela precisa ser a **mesma nas três agências**, porque é o que permite uma validar o token de serviço emitido pela outra. O valor do exemplo já funciona para uso local, mas para gerar uma chave forte:
+A `JWT_SECRET_KEY` assina os tokens JWT e o `TOKEN_INTERNO` protege as rotas internas do Bully e do 2PC. Os dois precisam ser **os mesmos nas três agências**, e o `TOKEN_INTERNO` precisa ser **igual nos dois arquivos**. Os valores de exemplo funcionam para uso local, mas para gerar valores fortes:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Cole o resultado no campo `JWT_SECRET_KEY` do `.env`.
+No `.env` da raiz, cole o token da sua conta do LocalStack em `LOCALSTACK_AUTH_TOKEN`. O `SNS_TOPIC_ARN` do exemplo já aponta para o tópico criado pelo `init.sh`; deixe-o vazio para desligar a publicação na nuvem.
 
-**Configurar o RabbitMQ no CloudAMQP.** O `.env` guarda também a `RABBITMQ_URL`, a URL AMQP da instância do RabbitMQ usada na mensageria entre as agências. Ela precisa ser a **mesma nas três agências**, e **sem ela a agência não inicia**: o processo para logo na subida com `RuntimeError: Defina a variável de ambiente RABBITMQ_URL...`.
+> A `RABBITMQ_URL` do `agencia/.env.example` pertence à mensageria do Sprint 2. Desde o Sprint 4, as transferências usam o 2PC, e ela deixou de ser obrigatória.
 
-O projeto usa o **CloudAMQP**, um RabbitMQ gerenciado na nuvem com plano gratuito. Para criar a sua instância:
+### 🐳 Passo 2: subir as agências com Docker Compose (recomendado)
 
-1. Acesse <https://www.cloudamqp.com/> e crie uma conta gratuita (dá para entrar com Google ou GitHub).
-2. Clique em **Create New Instance**.
-3. Escolha o plano **Little Lemur - Free**, dê um nome à instância (por exemplo, `iceibank`) e selecione uma região próxima.
-4. Abra os detalhes da instância criada e copie o campo **AMQP URL**, que tem este formato:
+Da raiz do repositório:
 
-```text
-amqps://usuario:senha@host.cloudamqp.com/vhost
+```bash
+cd iceibank
+docker compose up --build -d
+docker compose ps
 ```
 
-Essa URL já inclui usuário, senha e vhost, e é tudo o que a aplicação precisa para se conectar. Agora escolha **uma** das duas formas de entregá-la às agências.
+O `ps` deve mostrar `agencia-0`, `agencia-1` e `agencia-2` como `Up`. Em alguns segundos, as três elegem a Agência 2 como líder:
 
-**Opção 1, no `.env` (recomendada).** Abra `agencia/.env` e preencha a linha da `RABBITMQ_URL` com a URL copiada:
-
-```env
-RABBITMQ_URL="amqps://usuario:senha@host.cloudamqp.com/vhost"
+```bash
+curl http://localhost:4000/bully/lider
 ```
 
-Como as três agências leem o mesmo `.env`, basta fazer isso uma vez. O arquivo não é versionado, então a senha da instância não vai para o repositório.
+```json
+{ "idAgencia": 0, "liderAtual": 2 }
+```
 
-**Opção 2, no terminal.** Defina a variável na sessão antes de rodar a agência:
+Para acompanhar os logs das três agências ao mesmo tempo, use `docker compose logs -f`.
+
+### ☁️ Passo 2.1: subir a nuvem local (LocalStack)
+
+Este passo é opcional: sem ele, as transferências funcionam normalmente, só não geram comprovante.
+
+Primeiro, empacote as duas funções Lambda. Cada `.zip` precisa ter o arquivo da função na raiz:
 
 ```bash
 # macOS e Linux
-export RABBITMQ_URL="amqps://usuario:senha@host.cloudamqp.com/vhost"
+mkdir -p serverless/build
+zip -j serverless/build/gerar-comprovante.zip serverless/gerar-comprovante/index.mjs
+zip -j serverless/build/consultar-comprovante.zip serverless/consultar-comprovante/index.py
 ```
 
 ```powershell
 # Windows (PowerShell)
-$env:RABBITMQ_URL="amqps://usuario:senha@host.cloudamqp.com/vhost"
+New-Item -ItemType Directory -Force -Path serverless/build
+Compress-Archive -Path serverless/gerar-comprovante/index.mjs -DestinationPath serverless/build/gerar-comprovante.zip -Force
+Compress-Archive -Path serverless/consultar-comprovante/index.py -DestinationPath serverless/build/consultar-comprovante.zip -Force
 ```
 
-Nesse caso, a variável vale só para aquele terminal: ela precisa ser definida em **cada um dos três terminais** do Passo 2, e de novo sempre que você abrir um terminal novo. Se ela estiver definida no terminal e também no `.env`, o valor do terminal prevalece.
+Depois, suba tudo com o perfil `nuvem` e crie os recursos:
 
-Para ver exchanges, filas e mensagens enquanto depura, use o botão **RabbitMQ Manager** no painel do CloudAMQP.
+```bash
+docker compose --profile nuvem up --build -d
+curl http://localhost:4566/_localstack/health
+docker compose exec localstack sh /scripts/init.sh
+```
 
-> Prefere rodar o RabbitMQ localmente? Com Docker, suba `docker run -d --name rabbitmq-iceibank -p 5672:5672 -p 15672:15672 rabbitmq:3-management` e use `RABBITMQ_URL="amqp://guest:guest@localhost:5672/"`. A aplicação funciona igual, só muda o valor da variável.
+O `init.sh` termina imprimindo a URL da API de comprovantes, no formato `http://localhost:4566/restapis/<id>/prod/_user_request_/comprovantes/{txId}`. Basta trocar `{txId}` pelo `txId` devolvido por uma transferência.
 
-### 🏦 Passo 2: subir as três agências
+O LocalStack **não guarda estado**: toda vez que ele for reiniciado, o `init.sh` precisa rodar de novo. Para garantir que ele volte vazio, recrie o container com `docker compose --profile nuvem up -d --force-recreate localstack` antes do `init.sh`.
+
+### 🏦 Alternativa: subir as três agências sem Docker
 
 Abra **três terminais** e rode um comando em cada um. Todos partem da pasta `agencia`. O que muda entre eles é apenas a variável `AGENCIA_ID`, que define a identidade daquele processo: o mesmo código-fonte, executado três vezes.
 
@@ -523,7 +616,7 @@ cd iceibank\agencia
 $env:AGENCIA_ID=2; .\.venv\Scripts\python src\app.py
 ```
 
-Cada terminal deve imprimir a agência e a porta em que está ouvindo, por exemplo `[Agência 0] ouvindo na porta 4035`, e logo depois a confirmação de que o consumidor da fila está ativo, `[mensageria] consumindo fila-agencia-0 ...`. Deixe os três abertos: eles precisam ficar rodando ao mesmo tempo para que as transferências entre agências e o extrato consolidado funcionem.
+Cada terminal deve imprimir a agência e a porta em que está ouvindo, por exemplo `[Agência 0] ouvindo na porta 4035`. Deixe os três abertos: eles precisam ficar rodando ao mesmo tempo para que as transferências entre agências e o extrato consolidado funcionem. Fora do Docker, o estado de cada agência fica em `agencia/data/`.
 
 > No Windows, o Firewall do Windows Defender pode pedir permissão de rede na primeira execução de cada agência. Clique em **Permitir acesso**.
 
@@ -552,13 +645,22 @@ npm run dev
 
 O terminal mostra o endereço da aplicação, normalmente `http://localhost:5173`. Abra no navegador.
 
+O `.env` de exemplo aponta para as portas da execução sem Docker (4035 a 4037). **Com as agências no Docker Compose**, troque as portas no `frontend/.env` antes do `npm run dev`:
+
+```env
+VITE_API_URL=http://localhost:4000
+VITE_AGENCY_URLS=http://localhost:4000,http://localhost:4001,http://localhost:4002
+```
+
 > Se a porta 5173 estiver ocupada, o Vite escolhe outra automaticamente (5174, por exemplo) e avisa no terminal. O backend aceita qualquer porta local, então a aplicação continua funcionando; basta usar o endereço que ele imprimir.
 
 O `.env` do frontend também tem a `SITE_URL`, o endereço público do site. Ela é usada só no build, para gerar o link canônico, a imagem de compartilhamento em redes sociais, o `robots.txt` e o `sitemap.xml`. Para rodar localmente, o valor do exemplo já serve; ao publicar o frontend, troque pelo domínio real (por exemplo, `https://iceibank.com.br`).
 
 ### 🛑 Como parar
 
-Pressione **Ctrl+C** em cada terminal. Vale lembrar que as contas ficam **em memória**: ao parar as agências, todas as contas são perdidas e precisam ser recriadas na próxima execução. Os usuários cadastrados, por outro lado, ficam salvos em arquivo e sobrevivem ao reinício.
+**No Docker**, use `docker compose stop`, ou `docker compose --profile nuvem stop` se o LocalStack estiver no ar. As contas, as transações e os usuários ficam nos volumes e voltam na próxima subida. O `docker compose down -v` remove também os volumes, e com eles todos os dados: use-o só para começar do zero.
+
+**Sem Docker**, pressione **Ctrl+C** em cada terminal. O estado fica em `agencia/data/` e também volta na próxima execução.
 
 ### 🔑 Passo 4: primeiro acesso
 
@@ -568,7 +670,7 @@ O sistema nasce com um único usuário, o gerente:
 | ------- | ----------- | ------- |
 | `admin` | `admin1234` | Gerente |
 
-Como as contas são recriadas a cada execução, o roteiro de uma sessão nova é:
+Em uma instalação nova, o roteiro para começar a usar é:
 
 1. Entrar como `admin`
 2. Cadastrar um correntista em **Novo correntista** (escolhendo usuário e senha)
@@ -596,7 +698,13 @@ flutter run
 
 Se houver mais de um aparelho aberto, o Flutter pergunta em qual rodar. A primeira compilação para Android baixa o Gradle e as dependências e leva alguns minutos; as próximas levam segundos. Avisos `WARNING: A restricted method in java.lang.System` durante a compilação vêm do Gradle com Java recente e podem ser ignorados.
 
-O app encontra as agências sozinho: `127.0.0.1` no simulador do iOS e `10.0.2.2` no emulador Android. O projeto foi validado nesses dois ambientes.
+O app encontra as agências sozinho: `127.0.0.1` no simulador do iOS e `10.0.2.2` no emulador Android. O projeto foi validado nesses dois ambientes. Por padrão, ele usa as portas da execução sem Docker; **com as agências no Docker Compose**, informe a porta base na execução:
+
+```bash
+flutter run --dart-define=API_BASE_PORT=4000
+```
+
+Desde o Sprint 4, uma transferência entre agências passa pelo 2PC e pode responder `422`, quando alguma agência vota NAO, ou `503`, quando a líder está fora do ar. O app e o frontend mostram a mensagem de erro devolvida pela API nos dois casos.
 
 O primeiro acesso é igual ao do web: entre como `admin` / `admin1234`, cadastre um correntista e abra uma conta para ele, tudo pelas ações rápidas da home.
 
@@ -637,47 +745,103 @@ cd iceibank\agencia
 .\.venv\Scripts\python historico_lideranca.py
 ```
 
+### 🔍 Estado das transações 2PC
+
+O script `transacoes.py` mostra, para cada agência, as transações que ela conhece e em que estado estão. Na agência líder aparecem as coordenações, com a decisão e a situação do comprovante; nas outras, as participações, com o tipo da operação e o estado.
+
+```bash
+# macOS e Linux, com as agências no Docker
+cd iceibank/agencia
+PORTA_BASE=4000 ./.venv/bin/python transacoes.py
+```
+
+```powershell
+# Windows (PowerShell), com as agências no Docker
+cd iceibank\agencia
+$env:PORTA_BASE=4000; .\.venv\Scripts\python transacoes.py
+```
+
+```
+=== Agência 0 (http://localhost:4000) ===
+  [participante] 8593f7e4  DEBITO conta 0 valor 100  estado=COMMITADO
+
+=== Agência 2 (http://localhost:4002) ===
+  [coordenador] 8593f7e4  estado=CONCLUIDA  decisao=COMMIT  comprovante=PUBLICADO
+```
+
+Sem Docker, rode o mesmo comando sem o `PORTA_BASE`. O token interno é lido do `agencia/.env`.
+
+### 🧪 Testes de falha
+
+Para ver a recuperação do 2PC funcionando, é possível derrubar uma agência em um ponto exato do protocolo. A variável `FALHA_2PC_<id>`, lida pelo compose, ativa um destes pontos na agência `<id>`:
+
+| Ponto                           | Onde a agência cai                               |
+| ------------------------------- | ------------------------------------------------ |
+| `participante-apos-votar`       | Depois de gravar o voto SIM, antes de responder  |
+| `participante-antes-de-aplicar` | Ao receber a decisão, antes de aplicá-la         |
+| `coordenador-antes-de-decidir`  | Depois da fase 1, antes de gravar a decisão      |
+| `coordenador-apos-decidir`      | Depois de gravar a decisão, antes de comunicá-la |
+
+```bash
+# macOS e Linux: derrubar a líder antes de decidir
+export FALHA_2PC_2=coordenador-antes-de-decidir
+docker compose up -d agencia-2
+```
+
+Cada ponto dispara uma única vez, porque grava um arquivo marcador no volume da agência. Para repetir o cenário, apague o marcador com `docker compose exec agencia-2 sh -c 'rm -f /dados/falha-*'`. Ao terminar, limpe a variável (`unset FALHA_2PC_2`) e rode `docker compose up -d` de novo. Os cinco cenários do roteiro, com os logs e a verificação do invariante, estão documentados na Parte D do Sprint 4 no [`RESPOSTAS.md`](RESPOSTAS.md).
+
 ### 🧯 Problemas comuns
 
-| Sintoma                                                       | Causa provável                                     | Solução                                                                              |
-| ------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| A agência não sobe e reclama de `JWT_SECRET_KEY`              | O arquivo `.env` não foi criado                    | Copie o `.env.example` para `.env` na pasta `agencia`                                |
-| A agência não sobe e reclama de `RABBITMQ_URL`                | A variável não está no `.env` nem no terminal      | Preencha a `RABBITMQ_URL` no `agencia/.env` com a AMQP URL do CloudAMQP              |
-| `Address already in use` ao subir uma agência                 | A porta já está ocupada por uma execução anterior  | Encerre o processo antigo ou reinicie o terminal                                     |
-| Todas as telas mostram "não foi possível falar com a agência" | Alguma agência não está rodando                    | Confirme que os três terminais estão ativos                                          |
-| As contas sumiram depois de reiniciar                         | Comportamento esperado: as contas ficam em memória | Recrie as contas entrando como `admin`                                               |
-| "Já existe um usuário com esse nome" após reiniciar           | Os usuários são salvos em arquivo, e não somem     | Use outro nome, ou apague `agencia/data/usuarios.json` para voltar apenas ao `admin` |
-| A sincronização offline sempre volta como conflito            | Algo mudou na agência depois da última leitura     | Puxe a home para atualizar antes de ficar offline; qualquer evento na agência conta  |
-| A primeira compilação Android parece travada                  | O Gradle está baixando as dependências             | Aguarde alguns minutos; se passar de 15, rode `flutter run -v` para ver a etapa      |
+| Sintoma                                                             | Causa provável                                               | Solução                                                                                       |
+| ------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `no configuration file provided: not found` no `docker compose`     | O comando foi rodado fora da raiz do repositório             | Entre na pasta `iceibank`, onde fica o `docker-compose.yml`                                   |
+| `defina TOKEN_INTERNO no arquivo .env` ao subir o compose           | O `.env` da raiz não foi criado                              | Copie o `.env.example` da raiz para `.env`                                                    |
+| A agência não sobe e reclama de `JWT_SECRET_KEY` ou `TOKEN_INTERNO` | O `agencia/.env` não foi criado ou está incompleto           | Copie o `agencia/.env.example` para `agencia/.env`                                            |
+| Rotas internas respondem `401` entre as agências                    | O `TOKEN_INTERNO` difere entre as agências ou os dois `.env` | Use o mesmo valor no `.env` da raiz e no `agencia/.env`                                       |
+| Transferência responde `503`                                        | Não há líder eleita, ou a líder está fora do ar              | Aguarde a eleição (`GET /bully/lider`) e tente de novo                                        |
+| O frontend ou o app não falam com as agências no Docker             | Os clientes usam por padrão as portas 4035 a 4037            | Aponte o `frontend/.env` para 4000 a 4002 e rode o app com `--dart-define=API_BASE_PORT=4000` |
+| O `init.sh` para com `already exists`                               | O LocalStack foi reiniciado, mas não recriado                | Recrie com `docker compose --profile nuvem up -d --force-recreate localstack`                 |
+| O comprovante não aparece na API                                    | A Lambda ainda está preparando o ambiente, ou a nuvem caiu   | Aguarde alguns segundos; com o outbox, o comprovante é publicado quando a nuvem volta         |
+| `Address already in use` ao subir uma agência                       | A porta já está ocupada por uma execução anterior            | Encerre o processo antigo, ou pare os containers antes de rodar sem Docker                    |
+| Todas as telas mostram "não foi possível falar com a agência"       | Alguma agência não está rodando                              | Confira `docker compose ps`, ou os três terminais na execução sem Docker                      |
+| "Já existe um usuário com esse nome" após reiniciar                 | Os usuários são salvos em arquivo, e não somem               | Use outro nome, ou comece do zero com `docker compose down -v`                                |
+| A sincronização offline sempre volta como conflito                  | Algo mudou na agência depois da última leitura               | Puxe a home para atualizar antes de ficar offline; qualquer evento na agência conta           |
+| A primeira compilação Android parece travada                        | O Gradle está baixando as dependências                       | Aguarde alguns minutos; se passar de 15, rode `flutter run -v` para ver a etapa               |
 
 ---
 
 ## 🔌 Endpoints da API
 
-Todas as rotas, exceto o login e as do algoritmo de Bully, exigem o cabeçalho `Authorization: Bearer <token>`. As rotas `/bully/*` seguem o roteiro do Sprint 3, que as define sem autenticação.
+As rotas públicas da API, exceto o login e a consulta da líder, exigem o cabeçalho `Authorization: Bearer <token>`. As rotas internas, usadas só entre as agências pelo Bully e pelo 2PC, exigem o cabeçalho `x-token-interno` com o segredo compartilhado e recusam qualquer outra chamada com `401`.
 
-| Método | Rota                        | Proteção         | Descrição                                                 |
-| :----: | --------------------------- | ---------------- | --------------------------------------------------------- |
-| `POST` | `/auth/login`               | pública          | Autentica e devolve o token JWT                           |
-| `POST` | `/usuarios`                 | gerente          | Cadastra um novo correntista                              |
-| `POST` | `/contas`                   | gerente          | Abre uma conta na agência responsável pelo número         |
-| `GET`  | `/contas/<id>`              | dono ou gerente  | Consulta o saldo de uma conta, com o vetor atual          |
-| `POST` | `/contas/<id>/depositar`    | dono ou gerente  | Credita um valor                                          |
-| `POST` | `/contas/<id>/sacar`        | dono ou gerente  | Debita um valor                                           |
-| `POST` | `/contas/<id>/sincronizar`  | dono ou gerente  | Aplica uma operação feita offline, se o vetor não mudou   |
-| `POST` | `/transferencias`           | dono ou gerente  | Transfere, resolvendo local ou entre agências             |
-| `GET`  | `/extrato`                  | autenticado      | ⭐ Extrato consolidado das três agências                  |
-| `GET`  | `/interno/contas/<usuario>` | token de serviço | Rota interna: contas de um usuário nesta agência          |
-| `POST` | `/bully/eleicao`            | sem autenticação | Recebe uma mensagem de eleição de uma agência de id menor |
-| `POST` | `/bully/coordenador`        | sem autenticação | Recebe o anúncio da nova líder                            |
-| `GET`  | `/bully/lider`              | sem autenticação | Informa qual agência esta agência reconhece como líder    |
+| Método | Rota                        | Proteção         | Descrição                                                            |
+| :----: | --------------------------- | ---------------- | -------------------------------------------------------------------- |
+| `POST` | `/auth/login`               | pública          | Autentica e devolve o token JWT                                      |
+| `POST` | `/usuarios`                 | gerente          | Cadastra um novo correntista                                         |
+| `POST` | `/contas`                   | gerente          | Abre uma conta na agência responsável pelo número                    |
+| `GET`  | `/contas/<id>`              | dono ou gerente  | Consulta saldo, reservado e disponível, com o vetor atual            |
+| `POST` | `/contas/<id>/depositar`    | dono ou gerente  | Credita um valor                                                     |
+| `POST` | `/contas/<id>/sacar`        | dono ou gerente  | Debita um valor, limitado ao saldo disponível                        |
+| `POST` | `/contas/<id>/sincronizar`  | dono ou gerente  | Aplica uma operação feita offline, se o vetor não mudou              |
+| `POST` | `/transferencias`           | dono ou gerente  | Transfere pelo 2PC: `200` no COMMIT, `422` no ABORT, `503` sem líder |
+| `GET`  | `/extrato`                  | autenticado      | ⭐ Extrato consolidado das três agências                             |
+| `GET`  | `/interno/contas/<usuario>` | token de serviço | Rota interna: contas de um usuário nesta agência                     |
+| `GET`  | `/bully/lider`              | pública          | Informa qual agência esta agência reconhece como líder               |
+| `POST` | `/bully/eleicao`            | token interno    | Recebe uma mensagem de eleição de uma agência de id menor            |
+| `POST` | `/bully/coordenador`        | token interno    | Recebe o anúncio da nova líder                                       |
+| `POST` | `/2pc/coordenar`            | token interno    | Pedido de transferência encaminhado à líder, que coordena o 2PC      |
+| `POST` | `/2pc/preparar`             | token interno    | Fase 1: o participante reserva, grava a promessa e vota              |
+| `POST` | `/2pc/decidir`              | token interno    | Fase 2: o participante aplica o COMMIT ou o ABORT                    |
+| `GET`  | `/2pc/status/<txId>`        | token interno    | Decisão de uma transação, consultada por participantes em dúvida     |
+| `GET`  | `/2pc/transacoes`           | token interno    | Coordenações e participações conhecidas pela agência                 |
 
-O crédito entre agências não passa por uma rota HTTP: ele trafega pelo RabbitMQ, na exchange `topic` `iceibank.eventos`, e cada agência consome a própria fila durável, `fila-agencia-<id>`.
+A nuvem local expõe uma rota própria, pelo API Gateway do LocalStack:
 
-| Routing key                | Publicada por      | Conteúdo                                                    |
-| -------------------------- | ------------------ | ----------------------------------------------------------- |
-| `agencia.<id>.creditar`    | agência de origem  | Crédito a aplicar na conta de destino, com o vetor de envio |
-| `agencia.<id>.confirmacao` | agência de destino | ⭐ Desfecho do crédito, que dispara o estorno quando falha  |
+| Método | Rota                                                                          | Descrição                                             |
+| :----: | ----------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `GET`  | `http://localhost:4566/restapis/<id>/prod/_user_request_/comprovantes/<txId>` | Comprovante da transferência, ou `404` se não existir |
+
+No Sprint 2, o crédito entre agências trafegava pelo RabbitMQ, na exchange `topic` `iceibank.eventos`, com as routing keys `agencia.<id>.creditar` e `agencia.<id>.confirmacao`. Desde o Sprint 4, esse fluxo foi substituído pelas rotas do 2PC.
 
 ---
 
@@ -687,31 +851,53 @@ O crédito entre agências não passa por uma rota HTTP: ele trafega pelo Rabbit
 iceibank/
 ├── agencia/                          # ✅ Entrega: backend em Python com Flask
 │   ├── src/
-│   │   ├── app.py                    # Cria a aplicação e sobe a agência
-│   │   ├── config.py                 # Partição, portas, chave JWT e CORS
+│   │   ├── app.py                    # Cria a aplicação, recupera o 2PC e sobe a agência
+│   │   ├── config.py                 # Partição, portas, URLs, pastas de dados e tokens
 │   │   ├── routes.py                 # Rotas e a proteção exigida por cada uma
 │   │   ├── controllers/              # Regras de negócio por recurso
 │   │   │   ├── auth_controller.py
 │   │   │   ├── bully_controller.py   # Rotas de eleição e consulta da líder
-│   │   │   ├── contas_controller.py
-│   │   │   ├── transferencias_controller.py
+│   │   │   ├── contas_controller.py  # Contas com saldo, reservado e disponível
+│   │   │   ├── protocolo_controller.py # Rotas internas do 2PC
+│   │   │   ├── transferencias_controller.py # Encaminha à líder, que coordena o 2PC
 │   │   │   ├── usuarios_controller.py
-│   │   │   └── extrato_controller.py # ⭐ Funcionalidade adicional
+│   │   │   └── extrato_controller.py # ⭐ Funcionalidade adicional do Sprint 1
 │   │   ├── services/
+│   │   │   ├── armazenamento.py      # Estado durável com escrita atômica
+│   │   │   ├── participante.py       # 2PC: reserva, voto durável, idempotência e dúvida
+│   │   │   ├── coordenador.py        # 2PC: decisão durável, reentrega e aborto presumido
+│   │   │   ├── outbox.py             # ⭐ Funcionalidade adicional do Sprint 4
+│   │   │   ├── eventos_nuvem.py      # Publicação das decisões no SNS
+│   │   │   ├── cliente_interno.py    # Cliente HTTP com o token interno
+│   │   │   ├── falhas.py             # Injeção de falhas nos pontos do 2PC
+│   │   │   ├── saldo.py              # Saldo disponível = saldo - reservado
 │   │   │   ├── relogio_vetorial.py   # As três regras do relógio vetorial
 │   │   │   ├── comparar_vetores.py   # Relação causal entre dois vetores
-│   │   │   ├── mensageria.py         # Publicação e consumo no RabbitMQ
 │   │   │   ├── registro_eventos.py   # Log de eventos em JSON Lines
 │   │   │   ├── bully_service.py      # Algoritmo de Bully: eleição, coordenador e heartbeat
 │   │   │   ├── auth_service.py       # Emissão e validação dos tokens
+│   │   │   ├── mensageria.py         # RabbitMQ do Sprint 2 (não usado desde o Sprint 4)
 │   │   │   └── repositorio_usuarios.py
 │   │   └── middlewares/
-│   │       └── auth_middleware.py    # requer_autenticacao, requer_admin, requer_servico
-│   ├── data/                         # Logs de eventos e usuários (não versionados)
-│   ├── .env.example                  # JWT_SECRET_KEY e RABBITMQ_URL
+│   │       ├── auth_middleware.py    # requer_autenticacao, requer_admin, requer_servico
+│   │       └── autenticacao_interna.py # requer_token_interno
+│   ├── data/                         # Estado, logs e usuários fora do Docker (não versionados)
+│   ├── Dockerfile                    # Imagem python:3.12-slim de uma agência
+│   ├── .dockerignore
+│   ├── .env.example                  # JWT_SECRET_KEY e TOKEN_INTERNO
+│   ├── transacoes.py                 # Estado das transações 2PC nas 3 agências
 │   ├── mesclar_logs.py               # Linha do tempo causal das 3 agências
 │   ├── historico_lideranca.py        # Histórico de eleições e de líderes das 3 agências
 │   └── requirements.txt
+│
+├── serverless/
+│   ├── gerar-comprovante/index.mjs   # Lambda (Node.js): comprovante no S3 e no DynamoDB
+│   ├── consultar-comprovante/index.py # Lambda (Python): consulta do comprovante pela API
+│   └── build/                        # Pacotes .zip das funções (não versionados)
+├── localstack/
+│   └── init.sh                       # Cria SNS, SQS, S3, DynamoDB, Lambdas e API Gateway
+├── docker-compose.yml                # 3 agências, volumes e o LocalStack no perfil nuvem
+├── .env.example                      # TOKEN_INTERNO, LOCALSTACK_AUTH_TOKEN e SNS_TOPIC_ARN
 │
 ├── frontend/                         # ✅ Entrega: interface web em Vue
 │   ├── src/
@@ -737,13 +923,14 @@ iceibank/
 │   ├── android/ e ios/               # Projetos nativos, ícones e liberação da rede local
 │   └── pubspec.yaml
 │
-├── agencia-express/                  # 📖 Referência em Node.js do roteiro (não entregue)
+├── agencia-express/                  # 📖 Referência em Node.js do roteiro, até o Sprint 4 (não entregue)
 ├── evidencias/
 │   ├── sprint1/                      # Prints dos testes do Sprint 1
 │   ├── sprint2/                      # Prints dos testes do Sprint 2
-│   └── sprint3/                      # Prints dos testes do Sprint 3
+│   ├── sprint3/                      # Prints dos testes do Sprint 3
+│   └── sprint4/                      # Prints dos testes do Sprint 4
 ├── presentations/                    # Slides e vídeo de demonstração das Sprints 2 e 3
-├── enunciado/                        # Roteiros das sprints 1, 2 e 3
+├── enunciado/                        # Roteiros das sprints 1 a 4
 ├── RESPOSTAS.md                      # Respostas conceituais e decisões de design
 └── README.md
 ```
@@ -752,7 +939,7 @@ iceibank/
 
 ## 🖼️ Evidências
 
-Todos os testes foram executados e registrados em [`evidencias/sprint1/`](evidencias/sprint1/), [`evidencias/sprint2/`](evidencias/sprint2/) e [`evidencias/sprint3/`](evidencias/sprint3/). Nos prints de terminal, a data aparece no próprio terminal ou na barra de menus do macOS. Os roteiros pedem o `Get-Date` do PowerShell, mas o projeto foi executado no macOS, onde a data vem do `date` e da barra de menus. Nos prints do app, aparece o relógio do aparelho, e quando o comportamento depende do backend, o terminal da agência fica ao lado, com o horário de cada requisição. As evidências marcadas com ➕ não foram pedidas pelo roteiro e complementam as obrigatórias.
+Todos os testes foram executados e registrados em [`evidencias/sprint1/`](evidencias/sprint1/), [`evidencias/sprint2/`](evidencias/sprint2/), [`evidencias/sprint3/`](evidencias/sprint3/) e [`evidencias/sprint4/`](evidencias/sprint4/). Nos prints de terminal, a data aparece no próprio terminal ou na barra de menus do macOS. Os roteiros pedem o `Get-Date` do PowerShell, mas o projeto foi executado no macOS, onde a data vem do `date` e da barra de menus. Nos prints do app, aparece o relógio do aparelho, e quando o comportamento depende do backend, o terminal da agência fica ao lado, com o horário de cada requisição. As evidências marcadas com ➕ não foram pedidas pelo roteiro e complementam as obrigatórias.
 
 ### Sprint 1
 
@@ -861,6 +1048,75 @@ A Parte F foi evidenciada no **emulador Android**, porque o roteiro pede o modo 
 
 As duas metades foram extraídas da gravação da tela. Às 00:31:07, as 3 agências respondiam em 3 ms e todas reconheciam a Agência 2. Às 00:31:13, a Agência 2 aparecia fora do ar e as outras duas já reconheciam a Agência 1. O indicador também sabe mostrar uma líder que parou de responder antes de ser substituída, mas esse estado não chegou a aparecer na gravação: a agência derrubada recusou a conexão na hora, e a nova líder foi eleita dentro de um único ciclo de consulta do app. Ele aparece quando a detecção demora mais, por exemplo com uma líder travada em vez de desligada, e está coberto pelos testes automatizados do app.
 
+### Sprint 4
+
+Os prints do Sprint 4 foram capturados com as agências no Docker Compose, nas portas 4000 a 4002, e a maioria mostra dois terminais lado a lado: os logs das agências à esquerda e os comandos à direita, com o `date` no topo.
+
+**Parte A: persistência, containers e rotas internas**
+
+| Evidência                                                               | O que demonstra                                             |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------- |
+| [`compose-up.png`](evidencias/sprint4/compose-up.png)                   | `docker compose ps` com as 3 agências no ar                 |
+| [`persistencia-volume.png`](evidencias/sprint4/persistencia-volume.png) | Uma agência reiniciada mantendo o saldo, guardado no volume |
+| [`token-interno-401.png`](evidencias/sprint4/token-interno-401.png)     | Uma rota interna recusando a chamada sem o token, com `401` |
+
+**Parte B: o participante do 2PC**
+
+| Evidência                                                                                       | O que demonstra                                                    |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [`participante-voto-reserva.png`](evidencias/sprint4/participante-voto-reserva.png)             | ➕ O voto SIM reserva o valor: `reservado` sobe e `disponivel` cai |
+| [`participante-commit-idempotente.png`](evidencias/sprint4/participante-commit-idempotente.png) | ➕ O mesmo COMMIT enviado duas vezes debita uma única vez          |
+| [`participante-abort.png`](evidencias/sprint4/participante-abort.png)                           | ➕ O ABORT libera a reserva, e o saldo nunca muda                  |
+
+**Parte C: o coordenador e a transferência pelo 2PC**
+
+| Evidência                                                                               | O que demonstra                                                                          |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [`2pc-commit.png`](evidencias/sprint4/2pc-commit.png)                                   | Transferência entre agências concluída, com as duas fases nos logs                       |
+| [`2pc-abort.png`](evidencias/sprint4/2pc-abort.png)                                     | Transferência abortada por saldo insuficiente, sem nenhum efeito residual                |
+| [`2pc-abort-conta-inexistente.png`](evidencias/sprint4/2pc-abort-conta-inexistente.png) | ➕ Destino inexistente: a reserva é liberada, o caso em que o dinheiro sumia no Sprint 2 |
+
+**Parte D: testes de falha**
+
+| Evidência                                                                                     | O que demonstra                                                                             |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [`falha-timeout.png`](evidencias/sprint4/falha-timeout.png)                                   | ➕ Cenário 1: participante fora do ar, ABORT por timeout e reentrega até ele voltar         |
+| [`falha-participante.png`](evidencias/sprint4/falha-participante.png)                         | Cenário 2: participante cai depois de votar e resolve a dúvida consultando a líder          |
+| [`falha-coordenador.png`](evidencias/sprint4/falha-coordenador.png)                           | Cenário 3: líder cai antes de decidir e aplica o aborto presumido ao voltar                 |
+| [`falha-coordenador-apos-decidir.png`](evidencias/sprint4/falha-coordenador-apos-decidir.png) | ➕ Cenário 4: o cliente recebe `503`, mas a transferência se completa                       |
+| [`bloqueio.png`](evidencias/sprint4/bloqueio.png)                                             | Cenário 5: líder fora do ar, participantes bloqueados e o saque do valor reservado recusado |
+
+**Parte E: observabilidade**
+
+| Evidência                                                                               | O que demonstra                                                                  |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [`transacoes-js.png`](evidencias/sprint4/transacoes-js.png)                             | Saída do `transacoes.py` durante o bloqueio: participantes em `PREPARADO`        |
+| [`transacoes-js-commit.png`](evidencias/sprint4/transacoes-js-commit.png)               | ➕ Depois de um COMMIT: a líder como coordenadora e as outras como participantes |
+| [`transacoes-js-apos-bloqueio.png`](evidencias/sprint4/transacoes-js-apos-bloqueio.png) | ➕ Depois do bloqueio: a mesma transação abortada pelo aborto presumido          |
+
+O roteiro dá ao print o nome `transacoes-js.png`, e o nome foi mantido, embora o script do backend Flask seja o `transacoes.py`.
+
+**Parte F: nuvem local com LocalStack**
+
+| Evidência                                                                   | O que demonstra                                                                       |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`localstack-saude.png`](evidencias/sprint4/localstack-saude.png)           | O LocalStack no ar, com os serviços usados em `running`                               |
+| [`comprovante-s3-dynamo.png`](evidencias/sprint4/comprovante-s3-dynamo.png) | Comprovantes de um COMMIT e de um ABORT no S3 e no DynamoDB, gerados pela Lambda      |
+| [`api-comprovante.png`](evidencias/sprint4/api-comprovante.png)             | Consulta pela API: `200` para os dois comprovantes e `404` para um `txId` inexistente |
+| [`nuvem-fora-do-ar.png`](evidencias/sprint4/nuvem-fora-do-ar.png)           | Transferência concluída com o LocalStack parado e `NUVEM_PUBLICACAO_FALHOU` no log    |
+| [`regressao-cenario-2.png`](evidencias/sprint4/regressao-cenario-2.png)     | ➕ Cenário 2 da Parte D repetido com o SNS ativo, sem regressão                       |
+| [`regressao-cenario-3.png`](evidencias/sprint4/regressao-cenario-3.png)     | ➕ Cenário 3 da Parte D repetido com o SNS ativo, sem regressão                       |
+
+O `nuvem-fora-do-ar.png` foi capturado antes do outbox e termina com `404`: naquela versão, o comprovante da transferência feita com a nuvem fora se perdia. O `regressao-cenario-3.png` mostra outra perda da mesma época, a do aborto presumido. As duas foram corrigidas pela funcionalidade adicional, como mostram os prints seguintes.
+
+**⭐ Funcionalidade adicional do Sprint 4**
+
+| Evidência                                                                                       | O que demonstra                                                                              |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [`outbox-comprovante-recuperado.png`](evidencias/sprint4/outbox-comprovante-recuperado.png)     | Transferência com a nuvem fora: o comprovante fica `PENDENTE` e é publicado quando ela volta |
+| [`outbox-coordenador-apos-decidir.png`](evidencias/sprint4/outbox-coordenador-apos-decidir.png) | A líder cai entre decidir e publicar, e o outbox publica o comprovante depois do reinício    |
+| [`outbox-aborto-presumido.png`](evidencias/sprint4/outbox-aborto-presumido.png)                 | O aborto presumido passa a gerar comprovante, com resultado `ABORT`                          |
+
 ---
 
 ## 📖 Referências
@@ -870,6 +1126,12 @@ As duas metades foram extraídas da gravação da tela. Às 00:31:07, as 3 agên
 - MATTERN, Friedemann. _Virtual Time and Global States of Distributed Systems._ Parallel and Distributed Algorithms, North-Holland, 1989.
 - GARCIA-MOLINA, Hector. _Elections in a Distributed Computing System._ IEEE Transactions on Computers, v. C-31, n. 1, p. 48-59, 1982.
 - GARCIA-MOLINA, Hector; SALEM, Kenneth. _Sagas._ Proceedings of the ACM SIGMOD International Conference on Management of Data, 1987.
+- GRAY, Jim. _Notes on Data Base Operating Systems._ Operating Systems: An Advanced Course, Lecture Notes in Computer Science, v. 60, Springer, 1978.
+- BERNSTEIN, Philip A.; HADZILACOS, Vassos; GOODMAN, Nathan. _Concurrency Control and Recovery in Database Systems._ Addison-Wesley, 1987.
+- RICHARDSON, Chris. _Pattern: Transactional outbox._ microservices.io. Disponível em: <https://microservices.io/patterns/data/transactional-outbox.html>
+- Docker. Documentação oficial do Docker Compose. Disponível em: <https://docs.docker.com/compose/>
+- LocalStack. Documentação oficial. Disponível em: <https://docs.localstack.cloud/>
+- Amazon Web Services. Documentação do AWS Lambda com Amazon SQS. Disponível em: <https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html>
 - COULOURIS, George et al. _Distributed Systems: Concepts and Design._ 5th ed. Addison-Wesley, 2011.
 - TANENBAUM, A. S.; VAN STEEN, M. _Sistemas Distribuídos: Princípios e Paradigmas._ Tradução da 2ª edição. Pearson, 2007.
 - MARTIN, Robert C. _Arquitetura Limpa: o guia do artesão para estrutura e design de software._ Alta Books, 2019.
@@ -885,20 +1147,22 @@ As duas metades foram extraídas da gravação da tela. Às 00:31:07, as 3 agên
 
 ## 🤖 Uso Responsável de IA
 
-Seguindo a nota de transparência do próprio [`sprint-01.md`](enunciado/sprint-01.md), registro aqui, de forma aberta, como usei ferramentas de inteligência artificial neste trabalho. As ferramentas foram o **Claude Code** (com os modelos **Claude Sonnet 5** e, no Sprint 3, **Claude Opus 5.5**) e o **ChatGPT**, no modelo gratuito atualmente disponível (**GPT-5.6 Luna**).
+Seguindo a nota de transparência do próprio [`sprint-01.md`](enunciado/sprint-01.md), registro aqui, de forma aberta, como usei ferramentas de inteligência artificial neste trabalho. As ferramentas foram o **Claude Code** (com os modelos **Claude Sonnet 5** e, nos Sprints 3 e 4, **Claude Opus 5.5**) e o **ChatGPT**, no modelo gratuito atualmente disponível (**GPT-5.6 Luna**).
 
-**Onde a IA foi usada.** Diferente de um uso apenas cosmético, ela participou do desenvolvimento em quatro frentes: na implementação da **API em Flask**, na construção do **frontend em Vue** e do **app em Flutter**, e na redação deste `README.md` e do [`RESPOSTAS.md`](RESPOSTAS.md). Nas Sprints 2 e 3, também apoiou a preparação dos slides e do vídeo de demonstração, como detalhado em [Apresentações](#-apresentações). No Sprint 3, ela também montou algumas evidências a partir das minhas próprias capturas: juntou pares de prints de antes e depois numa imagem só e extraiu quadros de uma gravação de tela feita por mim, sem alterar o conteúdo de nenhuma captura. Prefiro declarar isso com clareza a minimizar o papel que a ferramenta teve.
+**Onde a IA foi usada.** Diferente de um uso apenas cosmético, ela participou do desenvolvimento em quatro frentes: na implementação da **API em Flask**, na construção do **frontend em Vue** e do **app em Flutter**, e na redação deste `README.md` e do [`RESPOSTAS.md`](RESPOSTAS.md). Nas Sprints 2 e 3, também apoiou a preparação dos slides e do vídeo de demonstração, como detalhado em [Apresentações](#-apresentações). No Sprint 3, ela também montou algumas evidências a partir das minhas próprias capturas: juntou pares de prints de antes e depois numa imagem só e extraiu quadros de uma gravação de tela feita por mim, sem alterar o conteúdo de nenhuma captura.
+
+No Sprint 4, o fluxo de trabalho foi este: eu implementava cada parte do roteiro na referência em `agencia-express/`, e a IA revisava o código, apontava ajustes e portava a mesma lógica para o backend em Flask, mantendo os padrões do projeto. Ela também escreveu a segunda função Lambda (`consultar-comprovante`), a publicação no SNS em Python e o outbox de comprovantes, nas duas versões, a partir das minhas definições. Montou os roteiros de teste passo a passo para cada evidência, revisou os prints que eu capturei, apontando os que precisavam ser refeitos, e redigiu as respostas do Sprint 4 com base nos resultados reais desses testes. Todos os prints do Sprint 4 foram capturados por mim, sem montagem. Prefiro declarar isso com clareza a minimizar o papel que a ferramenta teve.
 
 **Como foi usada.** O que separa um uso responsável de uma cópia irrefletida é o método, e aqui ele foi deliberado:
 
 - **Engenharia de prompt.** Cada solicitação partiu de um contexto construído por mim: o enunciado da sprint, o padrão de arquitetura que eu queria seguir, as restrições do projeto e o comportamento esperado. Não descrevi problemas de forma vaga esperando uma solução pronta.
 - **Direção das decisões de projeto.** As escolhas estruturais foram minhas, e várias contrariaram a primeira sugestão da ferramenta. Defini o modelo de credenciais e de papéis, o formato do armazenamento do token, a decisão de não repassar o token de sessão entre agências, o desenho da funcionalidade adicional, a identidade visual do frontend, o uso do SQLite no modo offline e a política de usar o mínimo de pacotes de terceiros no app. Em mais de um momento reverti alterações que extrapolavam o escopo do roteiro, para manter a fidelidade ao que foi pedido.
 - **Revisão crítica linha a linha.** Nada entrou no repositório sem leitura e entendimento. Quando o comportamento não fez sentido, questionei e corrigi: bugs de interface, mensagens de erro imprecisas e inconsistências entre o que a tela mostrava e o que a API devolvia foram identificados por mim durante os testes.
-- **Validação por evidência.** Todo o comportamento documentado foi executado e comprovado por mim, e está registrado nos prints das pastas [`evidencias/sprint1/`](evidencias/sprint1/), [`evidencias/sprint2/`](evidencias/sprint2/) e [`evidencias/sprint3/`](evidencias/sprint3/).
+- **Validação por evidência.** Todo o comportamento documentado foi executado e comprovado por mim, e está registrado nos prints das pastas [`evidencias/sprint1/`](evidencias/sprint1/), [`evidencias/sprint2/`](evidencias/sprint2/), [`evidencias/sprint3/`](evidencias/sprint3/) e [`evidencias/sprint4/`](evidencias/sprint4/). No Sprint 4, isso incluiu derrubar agências de propósito nos quatro pontos do protocolo e conferir, em cada cenário, que a soma dos saldos não mudou e que nenhuma reserva ficou presa.
 
 **O que continua sendo meu.** A compreensão do problema, as decisões de arquitetura, a validação de cada funcionalidade, a análise dos resultados observados nos logs e o conteúdo conceitual das respostas do [`RESPOSTAS.md`](RESPOSTAS.md), embasado nas referências bibliográficas listadas acima e no próprio roteiro.
 
-Assumo integralmente a autoria e a responsabilidade por este trabalho e **estou apto a explicar e defender qualquer trecho entregue neste repositório**, seja o algoritmo do relógio vetorial, o fluxo de autenticação e autorização, a mensageria entre as agências, a eleição pelo algoritmo de Bully, o modo offline-first do app ou qualquer decisão tomada no frontend e no app.
+Assumo integralmente a autoria e a responsabilidade por este trabalho e **estou apto a explicar e defender qualquer trecho entregue neste repositório**, seja o algoritmo do relógio vetorial, o fluxo de autenticação e autorização, a mensageria entre as agências, a eleição pelo algoritmo de Bully, o modo offline-first do app, as duas fases do 2PC e a sua recuperação, a nuvem local com LocalStack, o outbox de comprovantes ou qualquer decisão tomada no frontend e no app.
 
 ---
 

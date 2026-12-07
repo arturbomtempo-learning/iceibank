@@ -1566,24 +1566,24 @@ O protocolo (fases, regras do participante e do coordenador, recuperação) est�
 
 ## 12. Checklist de entrega
 
-- [ ] Estado das agências persistido em disco com escrita atômica (Parte A)
-- [ ] 3 agências em containers, com volumes e reinício automático (`docker compose up` funcionando do zero)
-- [ ] Rotas internas protegidas por token, com `GET /bully/lider` mantido público
-- [ ] Participante do 2PC: reserva de fundos, voto durável, idempotência (Parte B)
-- [ ] Coordenador: decisão durável, reentrega e aborto presumido (Parte C)
-- [ ] A transferência entre agências usa o 2PC e não debita sem creditar (compare com o Sprint 2)
-- [ ] Os 5 cenários de falha executados e documentados, com o invariante verificado (Parte D)
-- [ ] Bloqueio do 2PC provocado e observado de propósito
-- [ ] Script `transacoes.js` funcionando (Parte E)
-- [ ] LocalStack no ar e a função `gerar-comprovante` produzindo comprovantes no S3 e no DynamoDB após cada transferência (Parte F)
-- [ ] Segunda função Lambda (consulta de comprovante) exposta por API, implementada por você (Parte F)
-- [ ] Uma transferência concluindo normalmente com o LocalStack parado (a nuvem não está no caminho crítico)
-- [ ] Segredos fora do repositório (`.env` no `.gitignore`)
-- [ ] JWT, frontend web, mensageria (Sprint 2), Bully e app Flutter (Sprint 3) continuam funcionando sem regressão
-- [ ] Pelo menos uma funcionalidade adicional implementada e documentada (seção 2.1)
-- [ ] Pasta `evidencias/sprint4/` com os 12 prints indicados na seção 4.2
-- [ ] Arquivo `RESPOSTAS.md` atualizado com as questões das seções 5.10, 6.6, 7.4, 8.7, 9.3 e 10.4, os registros dos cenários da Parte D e a descrição da funcionalidade adicional
-- [ ] Declaração de uso de IA, se houver (conforme a nota de transparência no início)
+- [x] Estado das agências persistido em disco com escrita atômica (Parte A)
+- [x] 3 agências em containers, com volumes e reinício automático (`docker compose up` funcionando do zero)
+- [x] Rotas internas protegidas por token, com `GET /bully/lider` mantido público
+- [x] Participante do 2PC: reserva de fundos, voto durável, idempotência (Parte B)
+- [x] Coordenador: decisão durável, reentrega e aborto presumido (Parte C)
+- [x] A transferência entre agências usa o 2PC e não debita sem creditar (compare com o Sprint 2)
+- [x] Os 5 cenários de falha executados e documentados, com o invariante verificado (Parte D)
+- [x] Bloqueio do 2PC provocado e observado de propósito
+- [x] Script `transacoes.js` funcionando (Parte E)
+- [x] LocalStack no ar e a função `gerar-comprovante` produzindo comprovantes no S3 e no DynamoDB após cada transferência (Parte F)
+- [x] Segunda função Lambda (consulta de comprovante) exposta por API, implementada por você (Parte F)
+- [x] Uma transferência concluindo normalmente com o LocalStack parado (a nuvem não está no caminho crítico)
+- [x] Segredos fora do repositório (`.env` no `.gitignore`)
+- [x] JWT, frontend web, mensageria (Sprint 2), Bully e app Flutter (Sprint 3) continuam funcionando sem regressão
+- [x] Pelo menos uma funcionalidade adicional implementada e documentada (seção 2.1)
+- [x] Pasta `evidencias/sprint4/` com os 12 prints indicados na seção 4.2
+- [x] Arquivo `RESPOSTAS.md` atualizado com as questões das seções 5.10, 6.6, 7.4, 8.7, 9.3 e 10.4, os registros dos cenários da Parte D e a descrição da funcionalidade adicional
+- [x] Declaração de uso de IA, se houver (conforme a nota de transparência no início)
 
 ---
 

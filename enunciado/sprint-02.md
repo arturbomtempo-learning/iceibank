@@ -707,15 +707,15 @@ Nenhum código de mensageria é fornecido em Java/Python aqui - a pesquisa e a a
 
 ## 10. Checklist de entrega
 
-- [ ] RabbitMQ rodando, exchange `iceibank.eventos` (`topic`) e 3 filas (uma por agência) configuradas corretamente
-- [ ] Relógio vetorial substituindo o relógio de Lamport, com as três regras implementadas
-- [ ] Transferência entre agências publicada como mensagem e consumida de forma assíncrona
-- [ ] Teste de resiliência (Parte C, tarefa 3-4) reproduzido e documentado - incluindo o que acontece com a conta ausente, não só o "caminho feliz"
-- [ ] Script `mesclar-logs.js` identificando corretamente ao menos um par de eventos concorrentes
-- [ ] Autenticação JWT e frontend do Sprint 1 continuam funcionando (regressão verificada, não presumida)
-- [ ] Pelo menos uma funcionalidade adicional implementada e documentada (seção 2.1)
-- [ ] Pasta `evidencias/sprint2/` com os 3 prints indicados na seção 4.3 (mais o da funcionalidade adicional)
-- [ ] Arquivo `RESPOSTAS.md` atualizado com as questões das seções 6.4, 7.5 e 8.3, e a descrição da funcionalidade adicional
+- [x] RabbitMQ rodando, exchange `iceibank.eventos` (`topic`) e 3 filas (uma por agência) configuradas corretamente
+- [x] Relógio vetorial substituindo o relógio de Lamport, com as três regras implementadas
+- [x] Transferência entre agências publicada como mensagem e consumida de forma assíncrona
+- [x] Teste de resiliência (Parte C, tarefa 3-4) reproduzido e documentado - incluindo o que acontece com a conta ausente, não só o "caminho feliz"
+- [x] Script `mesclar-logs.js` identificando corretamente ao menos um par de eventos concorrentes
+- [x] Autenticação JWT e frontend do Sprint 1 continuam funcionando (regressão verificada, não presumida)
+- [x] Pelo menos uma funcionalidade adicional implementada e documentada (seção 2.1)
+- [x] Pasta `evidencias/sprint2/` com os 3 prints indicados na seção 4.3 (mais o da funcionalidade adicional)
+- [x] Arquivo `RESPOSTAS.md` atualizado com as questões das seções 6.4, 7.5 e 8.3, e a descrição da funcionalidade adicional
 
 ---
 
