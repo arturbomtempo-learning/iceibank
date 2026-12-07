@@ -702,6 +702,41 @@ Fica um risco residual: a tela de transferência mostra o saldo já com as pend�
 
 # Sprint 4
 
+## Funcionalidade adicional - Outbox de comprovantes
+
+A funcionalidade adicional implementada, exigida pela seção 2.1, é o **padrão outbox** (_transactional outbox_) para os eventos de comprovante: nenhuma decisão do 2PC fica sem comprovante, mesmo que a coordenadora caia entre decidir e publicar, que a decisão venha do aborto presumido ou que a nuvem esteja fora do ar.
+
+Entre as sugestões do roteiro, escolhi o outbox porque ele corrige uma falha que os próprios testes deste sprint encontraram e documentaram, em vez de acrescentar algo à parte. Na Parte F, o evento era publicado uma única vez e só existia em memória. Os comprovantes se perdiam em três situações reais, todas registradas na Questão 3 daquela parte:
+
+- a coordenadora caindo entre gravar a decisão e publicar (o ponto `coordenador-apos-decidir`);
+- o aborto presumido, que nunca publicava nada (`regressao-cenario-3.png`, sem `NUVEM_EVENTO_PUBLICADO`);
+- a nuvem fora do ar no momento da publicação (`nuvem-fora-do-ar.png`, terminando em `404`).
+
+As outras sugestões ficavam menos interessantes. O `GET /saude` resolveria um problema que o projeto não tem. A _dead-letter queue_ seria difícil de demonstrar, porque a Lambda quase nunca falha. A implantação na AWS real traria custo e credenciais para um ganho só de ambiente.
+
+**Como funciona.** A implementação é igual nos dois backends: `services/outbox.py` no Flask e `services/outbox.js` no Express.
+
+1. **O evento é gravado junto com a decisão.** No `coordenar`, o `outbox.registrar(coordenacao)` acrescenta à coordenação o campo `evento`, com o payload completo (incluindo o `decididaEm`), e `eventoPublicado: false`, **antes** do `estado.salvar()` que grava a decisão. Como o `EstadoDuravel` grava o arquivo inteiro de forma atômica (temporário, `fsync` e `os.replace`), decisão e evento pendente passam a existir juntos ou não existem. O `recuperar()` faz o mesmo ao aplicar o aborto presumido.
+2. **A primeira tentativa continua imediata.** Logo depois da decisão, o `publicar_agora` tenta publicar em segundo plano, como antes. Se der certo, registra `NUVEM_EVENTO_PUBLICADO` e marca `eventoPublicado: true` no disco.
+3. **Um relay tenta de novo até conseguir.** Uma tarefa periódica, no mesmo modelo da reentrega de decisões, varre a cada 5 segundos as coordenações com `eventoPublicado: false` e tenta publicá-las. Só marca o evento como publicado depois da confirmação do SNS, e então registra `NUVEM_EVENTO_REPUBLICADO`. A falha é registrada uma única vez por transação (`NUVEM_PUBLICACAO_FALHOU`), para o log não ser inundado a cada ciclo.
+4. **Só conta como entregue se alguém for receber.** Antes de publicar, o `eventos_nuvem` confere se o tópico tem pelo menos uma assinatura. Sem isso, logo depois de o LocalStack voltar vazio, um evento publicado entre a criação do tópico e a da inscrição da fila seria aceito pelo SNS e perdido, e o outbox o marcaria como entregue.
+
+O `transacoes.py` (e o `transacoes.js`) passou a mostrar `comprovante=PENDENTE` ou `comprovante=PUBLICADO` em cada coordenação, o que permite acompanhar o outbox.
+
+**Evidências** (06/12/2026, LocalStack `2026.11.2`):
+
+- **`outbox-comprovante-recuperado.png`, nuvem fora do ar (21:56:08).** É o mesmo teste da evidência `nuvem-fora-do-ar.png`, que antes terminava em `404`. Com o LocalStack parado, a transferência `88ff24b1` de 50 foi concluída com `HTTP 200` e registrou `NUVEM_PUBLICACAO_FALHOU` com `EndpointConnectionError`. O comprovante ficou `PENDENTE`, e continuou `PENDENTE` mesmo com o LocalStack de volta e ainda sem recursos: o relay tentava e falhava sem registrar de novo. Depois do `init.sh`, apareceu `NUVEM_EVENTO_REPUBLICADO`, o comprovante passou a `PUBLICADO`, e a API respondeu **`200`** com o comprovante COMMIT. O `decididaEm` (00:56:37 UTC) e o `emitidoEm` (00:58:33 UTC) mostram que o comprovante foi gerado quase dois minutos depois da decisão, com o horário da decisão original preservado.
+- **`outbox-coordenador-apos-decidir.png`, queda entre decidir e publicar (22:00:09).** Com `FALHA_2PC_2=coordenador-apos-decidir`, a líder gravou `2PC_DECISAO_COMMIT` da transação `3683eda8` e caiu antes de publicar. O cliente recebeu `HTTP 503`. Ao reiniciar, a líder reentregou a decisão aos participantes, e o relay encontrou o evento pendente no disco e registrou `NUVEM_EVENTO_REPUBLICADO`. A API respondeu `200` com o comprovante COMMIT, e os saldos foram de 150/1350 para 100/1400. Não aparece `NUVEM_PUBLICACAO_FALHOU`, porque a primeira tentativa nunca chegou a acontecer. Esse comprovante também resolve o problema discutido na Questão 3 da Parte D: o cliente recebeu um erro, mas agora tem como confirmar que a transferência aconteceu.
+- **`outbox-aborto-presumido.png`, aborto presumido (22:02:24).** Com `FALHA_2PC_2=coordenador-antes-de-decidir`, a líder caiu na fase 1. Ao reiniciar, registrou `2PC_ABORTO_PRESUMIDO` da transação `4733c511` e, pela primeira vez, `NUVEM_EVENTO_REPUBLICADO` com `'resultado': 'ABORT'`. A API respondeu `200` com o comprovante ABORT e a mensagem "Transferencia nao realizada.", e os saldos ficaram inalterados (100, 1400 e 300). Na `regressao-cenario-3.png`, essa mesma situação terminava sem comprovante nenhum.
+
+Em todos os cenários, a soma dos saldos continuou 1800 e nenhuma reserva ficou presa: o outbox não interfere no 2PC.
+
+Três decisões que valem registro:
+
+1. **Entrega "pelo menos uma vez", não "exatamente uma vez".** O relay pode publicar e cair antes de gravar `eventoPublicado: true`, publicando de novo ao voltar. Isso é aceitável porque a Lambda `gerar-comprovante` é idempotente (Parte F, Questão 1), e o payload fica congelado no disco: a reentrega publica exatamente o mesmo evento, com o mesmo `decididaEm`.
+2. **A publicação continua fora do caminho crítico.** Nenhuma tentativa bloqueia o 2PC: a primeira roda em segundo plano, e o relay roda na própria tarefa periódica. A evidência `outbox-comprovante-recuperado.png` mostra a transferência respondendo `HTTP 200` com a nuvem fora do ar.
+3. **Coordenações antigas não são republicadas.** Só entram no outbox as decisões tomadas depois da implantação, que têm o campo `evento`. As transações dos testes anteriores continuam sem comprovante, o que evita uma rajada de publicações retroativas na primeira subida.
+
 ## Parte A - Persistência, containers e rotas internas protegidas
 
 ### Questão 1
