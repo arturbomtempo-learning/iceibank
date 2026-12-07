@@ -50,10 +50,12 @@ São quatro sprints ao longo do semestre: cada um parte do código do anterior e
     - [🛠 Tecnologias Utilizadas](#-tecnologias-utilizadas)
     - [🏗 Arquitetura](#-arquitetura)
         - [Backend: as três agências](#backend-as-três-agências)
+        - [Fluxo de uma transferência entre agências](#fluxo-de-uma-transferência-entre-agências)
         - [Frontend: o internet banking](#frontend-o-internet-banking)
         - [Nuvem: comprovantes no LocalStack](#nuvem-comprovantes-no-localstack)
         - [Mobile: o app Flutter](#mobile-o-app-flutter)
         - [Sobre a pasta `agencia-express`](#sobre-a-pasta-agencia-express)
+        - [Limitações conhecidas do Sprint 4](#limitações-conhecidas-do-sprint-4)
     - [⚙️ Instalação e Execução](#️-instalação-e-execução)
         - [Pré-requisitos](#pré-requisitos)
         - [📦 Passo 1: clonar e preparar o backend](#-passo-1-clonar-e-preparar-o-backend)
@@ -75,6 +77,7 @@ São quatro sprints ao longo do semestre: cada um parte do código do anterior e
         - [Sprint 2](#sprint-2)
         - [Sprint 3](#sprint-3)
         - [Sprint 4](#sprint-4)
+            - [Como as evidências do Sprint 4 foram geradas](#como-as-evidências-do-sprint-4-foram-geradas)
     - [📖 Referências](#-referências)
     - [🤖 Uso Responsável de IA](#-uso-responsável-de-ia)
     - [🙏 Agradecimentos](#-agradecimentos)
@@ -283,16 +286,49 @@ Cada agência que responde emite um pulso no próprio nó, e as ligações entre
 
 ### Sprint 4: outbox de comprovantes
 
-O comprovante de cada transferência era publicado uma única vez, e o evento só existia em memória. Os testes mostraram três situações em que ele se perdia: a coordenadora caindo entre decidir e publicar, o aborto presumido, que nunca publicava, e a nuvem fora do ar no momento da publicação. O **padrão outbox** (_transactional outbox_) fecha essas três lacunas.
+**O problema.** Depois de cada decisão do 2PC, a líder publica um evento no SNS para que a nuvem gere o comprovante da transferência. Na versão do roteiro, essa publicação era feita **uma única vez**, e o evento existia **só em memória**. Os testes do próprio Sprint 4 mostraram três situações reais em que o comprovante se perdia para sempre:
 
-**Como funciona.** O evento do comprovante é gravado dentro da coordenação, **na mesma escrita atômica que grava a decisão**, com `eventoPublicado: false`. Decisão e evento pendente passam a existir juntos ou não existem. Logo depois, uma primeira tentativa de publicação roda em segundo plano. Se falhar, um relay varre a cada 5 segundos os eventos pendentes e tenta de novo, até o SNS confirmar, e só então marca o evento como publicado. Antes de publicar, ele confere se o tópico tem assinantes, para não marcar como entregue um evento que ninguém vai receber.
+1. **A líder caía entre decidir e publicar.** A decisão estava no disco e a transferência era concluída depois da reinicialização, mas o evento sumia junto com a memória do processo.
+2. **A transação terminava em aborto presumido.** O `recuperar()` decide ABORT ao reiniciar, mas nunca passava pela publicação. Na evidência `regressao-cenario-3.png`, essa transação não tem nenhum `NUVEM_EVENTO_PUBLICADO`.
+3. **A nuvem estava fora do ar no momento da publicação.** A tentativa falhava, o evento era descartado e, depois que o LocalStack voltava, a consulta do comprovante respondia `404` (evidência `nuvem-fora-do-ar.png`).
+
+**Por que isso importa.** O comprovante não é um detalhe cosmético:
+
+- **É a prova do resultado para o cliente.** O 2PC tem respostas ambíguas por natureza: no cenário 4 dos testes de falha, o cliente recebeu `503`, mas a transferência aconteceu. Sem comprovante, a pessoa não tem como saber se o dinheiro saiu, e pode repetir a operação e transferir duas vezes. O comprovante consultável por `txId` é a resposta para essa dúvida.
+- **É o registro de auditoria.** Num banco, toda decisão precisa deixar rastro, inclusive as abortadas. Uma decisão sem comprovante é uma lacuna no histórico.
+- **Não pode depender da sorte.** Se o comprovante só existe quando nada falha, ele falta justamente nos momentos em que é mais necessário: quedas, reinícios e instabilidades.
+
+**A solução: o padrão outbox** (_transactional outbox_). Em vez de publicar direto, a agência **grava o evento a ser publicado na mesma escrita atômica que grava a decisão**, numa "caixa de saída", e um processo separado se encarrega de entregá-lo, tentando até conseguir.
+
+| Situação                            | Antes do outbox             | Com o outbox                                            |
+| ----------------------------------- | --------------------------- | ------------------------------------------------------- |
+| Fluxo normal, nuvem no ar           | Comprovante gerado          | Comprovante gerado, na primeira tentativa               |
+| Nuvem fora do ar na hora da decisão | Comprovante perdido (`404`) | Fica `PENDENTE` e é publicado quando a nuvem volta      |
+| Líder cai entre decidir e publicar  | Comprovante perdido         | O evento está no disco e é publicado depois do reinício |
+| Aborto presumido na reinicialização | Nenhum comprovante          | Comprovante gerado, com resultado `ABORT`               |
+
+**Como funciona.**
+
+1. **Gravação junto com a decisão.** No `coordenar`, o `outbox.registrar(coordenacao)` acrescenta à coordenação o campo `evento`, com o payload completo (incluindo o horário da decisão), e `eventoPublicado: false`, **antes** do `salvar()` que grava a decisão. Como o estado é gravado de forma atômica, decisão e evento pendente passam a existir juntos ou não existem. O `recuperar()` faz o mesmo ao aplicar o aborto presumido.
+2. **Primeira tentativa imediata.** Logo depois da decisão, a publicação é tentada em segundo plano, sem atrasar o 2PC. Se der certo, o evento é marcado como publicado no disco e o log registra `NUVEM_EVENTO_PUBLICADO`.
+3. **Relay com novas tentativas.** Uma tarefa periódica, no mesmo modelo da reentrega de decisões, varre a cada 5 segundos os eventos com `eventoPublicado: false` e tenta publicá-los. Só marca um evento como publicado depois da confirmação do SNS, e então registra `NUVEM_EVENTO_REPUBLICADO`. A falha é registrada uma única vez por transação (`NUVEM_PUBLICACAO_FALHOU`), para o log não ser inundado a cada ciclo.
+4. **Entrega só para quem vai receber.** Antes de publicar, a agência confere se o tópico tem pelo menos uma assinatura. Logo depois de o LocalStack voltar vazio, existe um instante em que o tópico já foi criado, mas a fila ainda não foi inscrita: um evento publicado ali seria aceito pelo SNS e descartado, e o outbox o marcaria como entregue sem ninguém ter recebido.
 
 ```
+agencia-2-1 | 2PC_DECISAO_COMMIT        {'txId': '88ff24b1-...'}
 agencia-2-1 | NUVEM_PUBLICACAO_FALHOU   {'txId': '88ff24b1-...', 'erro': 'EndpointConnectionError'}
+            (o LocalStack volta e o init.sh recria os recursos)
 agencia-2-1 | NUVEM_EVENTO_REPUBLICADO  {'txId': '88ff24b1-...', 'resultado': 'COMMIT'}
 ```
 
-Nas evidências, uma transferência feita com o LocalStack parado ganhou o comprovante assim que a nuvem voltou, e as duas quedas da coordenadora, antes e depois de decidir, também geraram comprovante. A entrega é "pelo menos uma vez", e as duplicatas são absorvidas pela idempotência da Lambda. A implementação é igual no backend Flask e na referência em Express, e a análise completa está no [`RESPOSTAS.md`](RESPOSTAS.md).
+**Garantias e escolhas.**
+
+- **Entrega "pelo menos uma vez".** O relay pode publicar e cair antes de gravar que publicou, publicando de novo ao voltar. Isso é aceitável porque a Lambda `gerar-comprovante` é idempotente, e o payload fica congelado no disco: a reentrega publica exatamente o mesmo evento, com o mesmo horário de decisão.
+- **Continua fora do caminho crítico.** Nenhuma tentativa bloqueia a transferência. Com a nuvem fora do ar, a transferência responde `200` normalmente, e só o comprovante espera.
+- **Sem retroatividade.** Só entram no outbox as decisões tomadas depois da implantação. As transações antigas não são republicadas, o que evita uma rajada de eventos na primeira subida.
+- **Observável.** O `transacoes.py` mostra `comprovante=PENDENTE` ou `comprovante=PUBLICADO` em cada coordenação, e os três eventos de log contam a história de cada publicação.
+
+A implementação está em `services/outbox.py` e `services/eventos_nuvem.py` no backend Flask, e foi replicada de forma equivalente em `agencia-express/`, para manter as duas versões do coordenador iguais. As três evidências estão na [seção do Sprint 4](#sprint-4), e a análise completa, com horários e `txId` reais, está no [`RESPOSTAS.md`](RESPOSTAS.md).
 
 ---
 
@@ -312,16 +348,30 @@ Nas evidências, uma transferência feita com o LocalStack parado ganhou o compr
 | python-dotenv |    1.2.3    | Carrega a chave secreta a partir do `.env`, fora do controle de versão |
 | Werkzeug      | (via Flask) | Hash das senhas com pbkdf2                                             |
 
-**Infraestrutura e nuvem**
+**Infraestrutura (containers)**
 
-| Tecnologia     |      Versão       | Papel no projeto                                                         |
-| -------------- | :---------------: | ------------------------------------------------------------------------ |
-| Docker Compose |        v2         | Sobe as 3 agências em containers, com volumes e reinício automático      |
-| LocalStack     |     2026.11.2     | Emulador da AWS, rodando em um container com o perfil `nuvem` do compose |
-| SNS e SQS      |  (no LocalStack)  | Tópico das decisões e fila que aciona a geração de comprovantes          |
-| Lambda         | Node 20 e Py 3.12 | `gerar-comprovante` em Node.js e `consultar-comprovante` em Python       |
-| S3 e DynamoDB  |  (no LocalStack)  | Comprovante completo em JSON e índice por `txId`                         |
-| API Gateway    |  (no LocalStack)  | Expõe `GET /comprovantes/{txId}`                                         |
+| Tecnologia         | Versão | Papel no projeto                                                                              |
+| ------------------ | :----: | --------------------------------------------------------------------------------------------- |
+| Docker Engine      |  29.7  | Executa as agências e o LocalStack em containers isolados                                     |
+| Docker Compose     |  5.3   | Sobe as 3 agências com volumes, rede própria, reinício automático e perfil `nuvem`            |
+| `python:3.12-slim` |  3.12  | Imagem base do `Dockerfile` de cada agência                                                   |
+| Volumes nomeados   |   -    | `dados-0`, `dados-1` e `dados-2` guardam o estado de cada agência; `usuarios` é compartilhado |
+
+**Nuvem local (serverless, emulada pelo LocalStack)**
+
+| Tecnologia                 |          Versão          | Papel no projeto                                                                   |
+| -------------------------- | :----------------------: | ---------------------------------------------------------------------------------- |
+| LocalStack                 |        2026.11.2         | Emulador das APIs da AWS em um container, no plano gratuito Hobby                  |
+| `awslocal`                 |     (no LocalStack)      | CLI da AWS apontada para o LocalStack, usada pelo `init.sh` para criar os recursos |
+| Amazon SNS                 |     (no LocalStack)      | Tópico `iceibank-transferencias-concluidas`, onde a líder publica cada decisão     |
+| Amazon SQS                 |     (no LocalStack)      | Fila `comprovantes`, inscrita no tópico, que aciona a Lambda em lotes de até 5     |
+| AWS Lambda                 | Node.js 20 e Python 3.12 | `gerar-comprovante` (Node.js) e `consultar-comprovante` (Python)                   |
+| Amazon S3                  |     (no LocalStack)      | Bucket `iceibank-comprovantes`, com o comprovante completo em JSON                 |
+| Amazon DynamoDB            |     (no LocalStack)      | Tabela `comprovantes`, índice por `txId` com escrita condicional (idempotência)    |
+| Amazon API Gateway         |     (no LocalStack)      | API REST com `GET /comprovantes/{txId}`, integrada à Lambda de consulta            |
+| AWS IAM                    |     (no LocalStack)      | Papel `lambda-role`, assumido pelas duas funções                                   |
+| AWS SDK para JavaScript v3 |     (runtime Lambda)     | `@aws-sdk/client-s3` e `@aws-sdk/lib-dynamodb`, já embutidos no runtime Node.js    |
+| boto3 (na Lambda)          |     (runtime Lambda)     | Leitura do DynamoDB e do S3 na função de consulta, já embutido no runtime Python   |
 
 **Frontend**
 
@@ -349,7 +399,7 @@ Nas evidências, uma transferência feita com o LocalStack parado ganhou o compr
 | path                   |  1.9   | Monta o caminho do arquivo do banco local                               |
 | flutter_localizations  |  SDK   | Textos e formatos do sistema em português                               |
 
-A escolha de **Python com Flask** atende à exigência do roteiro, que permite Java ou Python e proíbe a entrega em Node.js. A função `gerar-comprovante` usa o código Node.js do roteiro, e a `consultar-comprovante`, autoral, foi escrita em Python, a linguagem do backend. O **Vue** foi escolhido no frontend, cuja tecnologia era livre. No app, o **Flutter** é obrigatório pelo roteiro, e a regra foi usar o mínimo de pacotes de terceiros: fora o `flutter_secure_storage` e o `sqflite`, todos são da própria equipe do Flutter e do Dart. Gerenciamento de estado, navegação, injeção de dependências e animações usam só o que o Flutter já oferece.
+A escolha de **Python com Flask** atende à exigência do roteiro, que permite Java ou Python e proíbe a entrega em Node.js. Na nuvem, a função `gerar-comprovante` usa o código Node.js do roteiro, e a `consultar-comprovante`, autoral, foi escrita em Python, a linguagem do backend, como recomenda a seção 11 do roteiro do Sprint 4. As duas funções não precisam de dependências empacotadas, porque o SDK da AWS já vem no runtime de cada linguagem. O **LocalStack** substitui a AWS real sem conta, sem cartão e sem risco de cobrança, falando a mesma API: o mesmo código funcionaria na AWS trocando apenas o endpoint. O **Vue** foi escolhido no frontend, cuja tecnologia era livre. No app, o **Flutter** é obrigatório pelo roteiro, e a regra foi usar o mínimo de pacotes de terceiros: fora o `flutter_secure_storage` e o `sqflite`, todos são da própria equipe do Flutter e do Dart. Gerenciamento de estado, navegação, injeção de dependências e animações usam só o que o Flutter já oferece.
 
 ---
 
@@ -385,6 +435,28 @@ A organização interna segue MVC:
 - **`middlewares/`** guardam as funções de proteção de rota, com nomes que dizem o que exigem: `requer_autenticacao`, `requer_admin` e `requer_servico`, além de `requer_token_interno`, que protege as rotas do Bully e do 2PC.
 
 Até o Sprint 3, as contas ficavam **em memória**, uma decisão dos roteiros iniciais. Desde o Sprint 4, elas ficam **em disco**, no estado durável de cada agência, junto das reservas e das transações do 2PC, gravado com escrita atômica. No Docker, esse arquivo fica no volume da agência e sobrevive a reinícios e recriações do container. As credenciais ficam em um arquivo compartilhado pelas três agências, porque um correntista cadastrado em uma delas precisa conseguir entrar e receber conta em qualquer outra.
+
+### Fluxo de uma transferência entre agências
+
+Uma transferência de R$ 100 da conta 0 (Agência 0) para a conta 1 (Agência 1), com a Agência 2 como líder, percorre estes passos. Os logs abaixo são da evidência `2pc-commit.png`:
+
+1. O cliente chama `POST /transferencias` na Agência 0, dona da conta de origem. Ela valida o JWT e a posse da conta e encaminha o pedido para a líder em `POST /2pc/coordenar`.
+2. A líder cria a transação com um `txId`, grava-a como `PREPARANDO` e pede o voto das duas agências **em paralelo**.
+3. Cada participante verifica se consegue concluir. A Agência 0 reserva os R$ 100, grava a promessa como `PREPARADO` e vota SIM; a Agência 1 confirma que a conta existe e vota SIM.
+4. Com os dois votos SIM, a líder decide COMMIT, **grava a decisão** e só então a envia às duas agências.
+5. Cada participante aplica a decisão: a Agência 0 debita e libera a reserva, a Agência 1 credita. As duas confirmam, e a líder marca a transação como `CONCLUIDA`.
+
+```
+agencia-2-1 | [Vetor [4,2,15]] 2PC_INICIO           {'txId': '35c6915d-...', 'idOrigem': 0, 'idDestino': 1, 'valor': 100}
+agencia-0-1 | [Vetor [8,2,16]] 2PC_VOTO_SIM         {'txId': '35c6915d-...', 'operacao': {'tipo': 'DEBITO', ...}}
+agencia-1-1 | [Vetor [4,8,17]] 2PC_VOTO_SIM         {'txId': '35c6915d-...', 'operacao': {'tipo': 'CREDITO', ...}}
+agencia-2-1 | [Vetor [9,9,20]] 2PC_DECISAO_COMMIT   {'txId': '35c6915d-...'}
+agencia-0-1 | [Vetor [11,9,21]] 2PC_COMMIT_APLICADO {'txId': '35c6915d-...', 'tipo': 'DEBITO', 'valor': 100}
+agencia-1-1 | [Vetor [9,11,22]] 2PC_COMMIT_APLICADO {'txId': '35c6915d-...', 'tipo': 'CREDITO', 'valor': 100}
+agencia-2-1 | [Vetor [12,12,25]] 2PC_CONCLUIDA      {'txId': '35c6915d-...', 'decisao': 'COMMIT'}
+```
+
+Se qualquer participante votar NAO (saldo insuficiente, conta inexistente) ou não responder em 2 segundos, a líder decide ABORT: a reserva é liberada e nenhum saldo muda. A transferência dentro da mesma agência segue o mesmo protocolo, com a mesma agência nos dois papéis de participante.
 
 ### Nuvem: comprovantes no LocalStack
 
@@ -441,6 +513,18 @@ O roteiro traz o código de referência em **Node.js/Express** apenas como mater
 A pasta [`agencia-express/`](agencia-express/) contém essa implementação de referência, que reproduzi primeiro para validar os conceitos antes de partir para a entrega. Ela acompanha o roteiro até o Sprint 4, com relógio vetorial, eleição pelo algoritmo de Bully, sincronização offline-first, estado durável, participante e coordenador do 2PC e publicação no SNS. Das funcionalidades adicionais, que são autorais, só o outbox do Sprint 4 foi replicado nela, para manter as duas versões do coordenador equivalentes. **Ela não faz parte da entrega**: serviu como laboratório de estudo e está mantida no repositório apenas como registro do processo.
 
 A entrega avaliável é a pasta [`agencia/`](agencia/), escrita em Python com Flask, junto do frontend em [`frontend/`](frontend/) e do app em [`app_mobile/`](app_mobile/).
+
+### Limitações conhecidas do Sprint 4
+
+Como nos sprints anteriores, as limitações não foram escondidas. Todas foram observadas nos testes e estão documentadas no [`RESPOSTAS.md`](RESPOSTAS.md):
+
+- **O bloqueio do 2PC.** Se a líder cai depois de os participantes votarem SIM, eles ficam com o valor reservado até ela voltar, porque não podem decidir sozinhos. É o defeito fundamental do protocolo, provocado de propósito na evidência `bloqueio.png`. Protocolos como o 3PC e o Paxos Commit existem para reduzir essa espera.
+- **Sem substituta para a coordenação.** Se o Bully elege outra líder, as transações em andamento da líder antiga continuam esperando por ela, porque o log de decisões não é replicado. Isso é o comportamento seguro: a nova líder não conhece essas transações e, pelo aborto presumido, poderia contradizer um COMMIT já aplicado.
+- **A resposta `503` pode ser enganosa.** A mensagem "Nada foi aplicado" vem do roteiro, mas a transferência pode se completar depois, se a líder caiu já tendo decidido COMMIT. O comprovante consultável por `txId` resolve a dúvida, mas a mensagem ideal seria "resultado desconhecido".
+- **O relógio vetorial não é persistido.** Depois de uma queda, a agência volta com o próprio componente zerado até receber a primeira mensagem de outra agência.
+- **O estado das transações só cresce.** Coordenações e participações nunca são removidas; a política de limpeza proposta, com o cuidado necessário por causa do aborto presumido, está na Parte E das respostas.
+- **Saque recusado com `400`.** O roteiro espera `422` para o saque que esbarra no valor reservado. O comportamento está correto, só o código HTTP difere, mantido igual ao dos sprints anteriores.
+- **O LocalStack não guarda estado.** A cada reinício, os recursos precisam ser recriados com o `init.sh`, e os comprovantes anteriores somem. Na AWS real, os recursos seriam permanentes.
 
 ---
 
@@ -1050,72 +1134,258 @@ As duas metades foram extraídas da gravação da tela. Às 00:31:07, as 3 agên
 
 ### Sprint 4
 
-Os prints do Sprint 4 foram capturados com as agências no Docker Compose, nas portas 4000 a 4002, e a maioria mostra dois terminais lado a lado: os logs das agências à esquerda e os comandos à direita, com o `date` no topo.
+O roteiro do Sprint 4 exige **13 prints** (seção 4.2), além do print da funcionalidade adicional. Todos estão na pasta, marcados como **Obrigatório** nas tabelas abaixo. Os prints marcados com ➕ **Opcional** não foram pedidos: cada um registra um passo que o roteiro manda executar, mas não manda fotografar, ou um comportamento que os obrigatórios não cobrem. O motivo de cada um está logo abaixo de cada tabela.
+
+Todos os prints foram capturados no macOS, com as agências no Docker Compose, nas portas 4000 a 4002. A maioria mostra dois terminais lado a lado: os logs das agências à esquerda, filtrados pelos eventos do protocolo, e os comandos à direita, com o `date` no topo, já que o `Get-Date` do roteiro é do PowerShell. Antes de cada bateria de evidências, foi feito o preparo descrito em [Como as evidências foram geradas](#como-as-evidências-do-sprint-4-foram-geradas): login com o token JWT, definição das funções auxiliares e, nos testes da nuvem, recriação dos recursos do LocalStack.
 
 **Parte A: persistência, containers e rotas internas**
 
-| Evidência                                                               | O que demonstra                                             |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------- |
-| [`compose-up.png`](evidencias/sprint4/compose-up.png)                   | `docker compose ps` com as 3 agências no ar                 |
-| [`persistencia-volume.png`](evidencias/sprint4/persistencia-volume.png) | Uma agência reiniciada mantendo o saldo, guardado no volume |
-| [`token-interno-401.png`](evidencias/sprint4/token-interno-401.png)     | Uma rota interna recusando a chamada sem o token, com `401` |
+| Evidência                                                               | Tipo        | O que demonstra                                                      |
+| ----------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------- |
+| [`compose-up.png`](evidencias/sprint4/compose-up.png)                   | Obrigatório | `docker compose ps` com as 3 agências no ar                          |
+| [`persistencia-volume.png`](evidencias/sprint4/persistencia-volume.png) | Obrigatório | Uma agência reiniciada com `docker compose restart` mantendo o saldo |
+| [`token-interno-401.png`](evidencias/sprint4/token-interno-401.png)     | Obrigatório | Uma rota interna recusando a chamada sem o token, com `401`          |
 
 **Parte B: o participante do 2PC**
 
-| Evidência                                                                                       | O que demonstra                                                    |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [`participante-voto-reserva.png`](evidencias/sprint4/participante-voto-reserva.png)             | ➕ O voto SIM reserva o valor: `reservado` sobe e `disponivel` cai |
-| [`participante-commit-idempotente.png`](evidencias/sprint4/participante-commit-idempotente.png) | ➕ O mesmo COMMIT enviado duas vezes debita uma única vez          |
-| [`participante-abort.png`](evidencias/sprint4/participante-abort.png)                           | ➕ O ABORT libera a reserva, e o saldo nunca muda                  |
+| Evidência                                                                                       | Tipo        | O que demonstra                                                 |
+| ----------------------------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------- |
+| [`participante-voto-reserva.png`](evidencias/sprint4/participante-voto-reserva.png)             | ➕ Opcional | O voto SIM reserva o valor: `reservado` sobe e `disponivel` cai |
+| [`participante-commit-idempotente.png`](evidencias/sprint4/participante-commit-idempotente.png) | ➕ Opcional | O mesmo COMMIT enviado duas vezes debita uma única vez          |
+| [`participante-abort.png`](evidencias/sprint4/participante-abort.png)                           | ➕ Opcional | O ABORT libera a reserva, e o saldo nunca muda                  |
+
+O roteiro não pede prints da Parte B, mas a tarefa 6.5 manda testar o participante isolado, chamando as rotas internas à mão, antes de existir o coordenador. Esses três prints registram esse teste e servem de base às respostas da Parte B: a reserva antes do voto (Questão 4), a idempotência (Questão 2) e a espera do participante em dúvida, visível nos logs do `participante-abort.png` (Questão 3).
 
 **Parte C: o coordenador e a transferência pelo 2PC**
 
-| Evidência                                                                               | O que demonstra                                                                          |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| [`2pc-commit.png`](evidencias/sprint4/2pc-commit.png)                                   | Transferência entre agências concluída, com as duas fases nos logs                       |
-| [`2pc-abort.png`](evidencias/sprint4/2pc-abort.png)                                     | Transferência abortada por saldo insuficiente, sem nenhum efeito residual                |
-| [`2pc-abort-conta-inexistente.png`](evidencias/sprint4/2pc-abort-conta-inexistente.png) | ➕ Destino inexistente: a reserva é liberada, o caso em que o dinheiro sumia no Sprint 2 |
+| Evidência                                                                               | Tipo        | O que demonstra                                                           |
+| --------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------- |
+| [`2pc-commit.png`](evidencias/sprint4/2pc-commit.png)                                   | Obrigatório | Transferência entre agências concluída, com as duas fases nos logs        |
+| [`2pc-abort.png`](evidencias/sprint4/2pc-abort.png)                                     | Obrigatório | Transferência abortada por saldo insuficiente, sem nenhum efeito residual |
+| [`2pc-abort-conta-inexistente.png`](evidencias/sprint4/2pc-abort-conta-inexistente.png) | ➕ Opcional | Destino inexistente: a reserva do débito é liberada, sem dinheiro sumindo |
+
+A tarefa 7.3 manda transferir para a conta 99 e comparar com o Sprint 2, em que esse era justamente o caso em que o dinheiro sumia. O print registra essa comparação: a conta 99 pertence à Agência 0, que recebeu o débito e o crédito da mesma transação, votou SIM em um e NAO no outro, e liberou a reserva no ABORT.
 
 **Parte D: testes de falha**
 
-| Evidência                                                                                     | O que demonstra                                                                             |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| [`falha-timeout.png`](evidencias/sprint4/falha-timeout.png)                                   | ➕ Cenário 1: participante fora do ar, ABORT por timeout e reentrega até ele voltar         |
-| [`falha-participante.png`](evidencias/sprint4/falha-participante.png)                         | Cenário 2: participante cai depois de votar e resolve a dúvida consultando a líder          |
-| [`falha-coordenador.png`](evidencias/sprint4/falha-coordenador.png)                           | Cenário 3: líder cai antes de decidir e aplica o aborto presumido ao voltar                 |
-| [`falha-coordenador-apos-decidir.png`](evidencias/sprint4/falha-coordenador-apos-decidir.png) | ➕ Cenário 4: o cliente recebe `503`, mas a transferência se completa                       |
-| [`bloqueio.png`](evidencias/sprint4/bloqueio.png)                                             | Cenário 5: líder fora do ar, participantes bloqueados e o saque do valor reservado recusado |
+| Evidência                                                                                     | Tipo        | O que demonstra                                                                             |
+| --------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------- |
+| [`falha-timeout.png`](evidencias/sprint4/falha-timeout.png)                                   | ➕ Opcional | Cenário 1: participante fora do ar, ABORT por timeout e reentrega até ele voltar            |
+| [`falha-participante.png`](evidencias/sprint4/falha-participante.png)                         | Obrigatório | Cenário 2: participante cai depois de votar e resolve a dúvida consultando a líder          |
+| [`falha-coordenador.png`](evidencias/sprint4/falha-coordenador.png)                           | Obrigatório | Cenário 3: líder cai antes de decidir e aplica o aborto presumido ao voltar                 |
+| [`falha-coordenador-apos-decidir.png`](evidencias/sprint4/falha-coordenador-apos-decidir.png) | ➕ Opcional | Cenário 4: o cliente recebe `503`, mas a transferência se completa                          |
+| [`bloqueio.png`](evidencias/sprint4/bloqueio.png)                                             | Obrigatório | Cenário 5: líder fora do ar, participantes bloqueados e o saque do valor reservado recusado |
+
+A tarefa 8.6 manda executar e documentar **os 5 cenários**, mas só três têm print exigido. Os cenários 1 e 4 ganharam prints próprios para que todos os registros da Parte D no `RESPOSTAS.md` tenham evidência. O cenário 4 é também a base da Pergunta 3 da Parte D, sobre o cliente que recebe um erro para uma transferência que aconteceu.
 
 **Parte E: observabilidade**
 
-| Evidência                                                                               | O que demonstra                                                                  |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| [`transacoes-js.png`](evidencias/sprint4/transacoes-js.png)                             | Saída do `transacoes.py` durante o bloqueio: participantes em `PREPARADO`        |
-| [`transacoes-js-commit.png`](evidencias/sprint4/transacoes-js-commit.png)               | ➕ Depois de um COMMIT: a líder como coordenadora e as outras como participantes |
-| [`transacoes-js-apos-bloqueio.png`](evidencias/sprint4/transacoes-js-apos-bloqueio.png) | ➕ Depois do bloqueio: a mesma transação abortada pelo aborto presumido          |
+| Evidência                                                                               | Tipo        | O que demonstra                                                               |
+| --------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------- |
+| [`transacoes-js.png`](evidencias/sprint4/transacoes-js.png)                             | Obrigatório | Saída do `transacoes.py` durante o bloqueio: participantes em `PREPARADO`     |
+| [`transacoes-js-commit.png`](evidencias/sprint4/transacoes-js-commit.png)               | ➕ Opcional | Depois de um COMMIT: a líder como coordenadora e as outras como participantes |
+| [`transacoes-js-apos-bloqueio.png`](evidencias/sprint4/transacoes-js-apos-bloqueio.png) | ➕ Opcional | Depois do bloqueio: a mesma transação abortada pelo aborto presumido          |
 
-O roteiro dá ao print o nome `transacoes-js.png`, e o nome foi mantido, embora o script do backend Flask seja o `transacoes.py`.
+A tarefa 9.2 faz duas perguntas, uma sobre o estado depois de uma transferência bem-sucedida e outra sobre o estado durante o bloqueio, mas pede um único print. O obrigatório cobre o bloqueio; os dois opcionais cobrem a primeira pergunta e o desfecho do bloqueio. O roteiro dá ao print o nome `transacoes-js.png`, e o nome foi mantido, embora o script do backend Flask seja o `transacoes.py`.
 
 **Parte F: nuvem local com LocalStack**
 
-| Evidência                                                                   | O que demonstra                                                                       |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [`localstack-saude.png`](evidencias/sprint4/localstack-saude.png)           | O LocalStack no ar, com os serviços usados em `running`                               |
-| [`comprovante-s3-dynamo.png`](evidencias/sprint4/comprovante-s3-dynamo.png) | Comprovantes de um COMMIT e de um ABORT no S3 e no DynamoDB, gerados pela Lambda      |
-| [`api-comprovante.png`](evidencias/sprint4/api-comprovante.png)             | Consulta pela API: `200` para os dois comprovantes e `404` para um `txId` inexistente |
-| [`nuvem-fora-do-ar.png`](evidencias/sprint4/nuvem-fora-do-ar.png)           | Transferência concluída com o LocalStack parado e `NUVEM_PUBLICACAO_FALHOU` no log    |
-| [`regressao-cenario-2.png`](evidencias/sprint4/regressao-cenario-2.png)     | ➕ Cenário 2 da Parte D repetido com o SNS ativo, sem regressão                       |
-| [`regressao-cenario-3.png`](evidencias/sprint4/regressao-cenario-3.png)     | ➕ Cenário 3 da Parte D repetido com o SNS ativo, sem regressão                       |
+| Evidência                                                                   | Tipo        | O que demonstra                                                                       |
+| --------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------- |
+| [`localstack-saude.png`](evidencias/sprint4/localstack-saude.png)           | Obrigatório | O LocalStack no ar, com os serviços usados em `running`                               |
+| [`comprovante-s3-dynamo.png`](evidencias/sprint4/comprovante-s3-dynamo.png) | Obrigatório | Comprovantes de um COMMIT e de um ABORT no S3 e no DynamoDB, gerados pela Lambda      |
+| [`api-comprovante.png`](evidencias/sprint4/api-comprovante.png)             | Obrigatório | Consulta pela API: `200` para os dois comprovantes e `404` para um `txId` inexistente |
+| [`nuvem-fora-do-ar.png`](evidencias/sprint4/nuvem-fora-do-ar.png)           | Obrigatório | Transferência concluída com o LocalStack parado e `NUVEM_PUBLICACAO_FALHOU` no log    |
+| [`regressao-cenario-2.png`](evidencias/sprint4/regressao-cenario-2.png)     | ➕ Opcional | Cenário 2 da Parte D repetido com o SNS ativo, sem regressão                          |
+| [`regressao-cenario-3.png`](evidencias/sprint4/regressao-cenario-3.png)     | ➕ Opcional | Cenário 3 da Parte D repetido com o SNS ativo, sem regressão                          |
 
-O `nuvem-fora-do-ar.png` foi capturado antes do outbox e termina com `404`: naquela versão, o comprovante da transferência feita com a nuvem fora se perdia. O `regressao-cenario-3.png` mostra outra perda da mesma época, a do aborto presumido. As duas foram corrigidas pela funcionalidade adicional, como mostram os prints seguintes.
+A tarefa 10.6 manda repetir os cenários 2 e 3 da Parte D com o SNS ativo e confirmar que nada regrediu, sem pedir print. Os dois registram essa confirmação. O `nuvem-fora-do-ar.png` e o `regressao-cenario-3.png` foram capturados antes do outbox e mostram as duas perdas de comprovante daquela versão: o `404` depois de a nuvem voltar e o aborto presumido sem `NUVEM_EVENTO_PUBLICADO`. Elas foram corrigidas pela funcionalidade adicional, como mostram os prints seguintes.
 
 **⭐ Funcionalidade adicional do Sprint 4**
 
-| Evidência                                                                                       | O que demonstra                                                                              |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [`outbox-comprovante-recuperado.png`](evidencias/sprint4/outbox-comprovante-recuperado.png)     | Transferência com a nuvem fora: o comprovante fica `PENDENTE` e é publicado quando ela volta |
-| [`outbox-coordenador-apos-decidir.png`](evidencias/sprint4/outbox-coordenador-apos-decidir.png) | A líder cai entre decidir e publicar, e o outbox publica o comprovante depois do reinício    |
-| [`outbox-aborto-presumido.png`](evidencias/sprint4/outbox-aborto-presumido.png)                 | O aborto presumido passa a gerar comprovante, com resultado `ABORT`                          |
+| Evidência                                                                                       | Tipo        | O que demonstra                                                                              |
+| ----------------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------- |
+| [`outbox-comprovante-recuperado.png`](evidencias/sprint4/outbox-comprovante-recuperado.png)     | Obrigatório | Transferência com a nuvem fora: o comprovante fica `PENDENTE` e é publicado quando ela volta |
+| [`outbox-coordenador-apos-decidir.png`](evidencias/sprint4/outbox-coordenador-apos-decidir.png) | Obrigatório | A líder cai entre decidir e publicar, e o outbox publica o comprovante depois do reinício    |
+| [`outbox-aborto-presumido.png`](evidencias/sprint4/outbox-aborto-presumido.png)                 | Obrigatório | O aborto presumido passa a gerar comprovante, com resultado `ABORT`                          |
+
+A seção 2.1 exige um print da funcionalidade adicional; foram feitos três, um para cada perda de comprovante que o outbox corrige. O primeiro repete o teste do `nuvem-fora-do-ar.png`, que antes terminava em `404` e agora termina em `200`. O segundo e o terceiro repetem os cenários 4 e 3 da Parte D, que antes não geravam comprovante.
+
+#### Como as evidências do Sprint 4 foram geradas
+
+Para quem quiser reproduzir os testes, estes são os comandos usados, na ordem. Todos partem da raiz do repositório, com o `.env` da raiz e o `agencia/.env` criados (Passo 1). Os comandos para macOS são exatamente os que foram executados; a versão para Windows é a tradução equivalente em PowerShell, escrita a partir deles, e não foi executada.
+
+**1. Subir o ambiente.** As agências, o LocalStack recriado do zero e os recursos da nuvem:
+
+```bash
+# macOS e Linux
+mkdir -p serverless/build
+zip -jq serverless/build/gerar-comprovante.zip serverless/gerar-comprovante/index.mjs
+zip -jq serverless/build/consultar-comprovante.zip serverless/consultar-comprovante/index.py
+docker compose --profile nuvem up --build -d
+docker compose --profile nuvem up -d --force-recreate localstack
+until curl -s http://localhost:4000/bully/lider | grep -q '"liderAtual":2'; do sleep 1; done; echo "líder pronta"
+until curl -s http://localhost:4566/_localstack/health >/dev/null; do sleep 2; done; echo "localstack pronto"
+docker compose exec localstack sh /scripts/init.sh > /dev/null 2>&1; echo "recursos criados"
+```
+
+```powershell
+# Windows (PowerShell)
+New-Item -ItemType Directory -Force -Path serverless/build | Out-Null
+Compress-Archive -Path serverless/gerar-comprovante/index.mjs -DestinationPath serverless/build/gerar-comprovante.zip -Force
+Compress-Archive -Path serverless/consultar-comprovante/index.py -DestinationPath serverless/build/consultar-comprovante.zip -Force
+docker compose --profile nuvem up --build -d
+docker compose --profile nuvem up -d --force-recreate localstack
+do { Start-Sleep 1; try { $l = (Invoke-RestMethod http://localhost:4000/bully/lider).liderAtual } catch { $l = $null } } until ($l -eq 2); "líder pronta"
+do { Start-Sleep 2; try { Invoke-RestMethod http://localhost:4566/_localstack/health | Out-Null; $ok = $true } catch { $ok = $false } } until ($ok); "localstack pronto"
+docker compose exec localstack sh /scripts/init.sh | Out-Null; "recursos criados"
+```
+
+**2. Popular o banco** (só numa instalação nova, ou depois de um `docker compose down -v`). O gerente cadastra a correntista `ana` e abre as contas 0, 1 e 2, uma em cada agência:
+
+```bash
+# macOS e Linux
+J="Content-Type: application/json"
+ADM=$(curl -s -X POST http://localhost:4000/auth/login -H "$J" -d '{"usuario":"admin","senha":"admin1234"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+curl -s -X POST http://localhost:4000/usuarios -H "Authorization: Bearer $ADM" -H "$J" -d '{"usuario":"ana","senha":"ana12345"}'; echo
+curl -s -X POST http://localhost:4000/contas -H "Authorization: Bearer $ADM" -H "$J" -d '{"id":0,"nomeAluno":"Ana","dono":"ana","saldoInicial":1000}'; echo
+curl -s -X POST http://localhost:4001/contas -H "Authorization: Bearer $ADM" -H "$J" -d '{"id":1,"nomeAluno":"Ana","dono":"ana","saldoInicial":500}'; echo
+curl -s -X POST http://localhost:4002/contas -H "Authorization: Bearer $ADM" -H "$J" -d '{"id":2,"nomeAluno":"Ana","dono":"ana","saldoInicial":300}'; echo
+```
+
+```powershell
+# Windows (PowerShell)
+$adm = (Invoke-RestMethod -Method Post http://localhost:4000/auth/login -ContentType 'application/json' -Body '{"usuario":"admin","senha":"admin1234"}').token
+$HA = @{ Authorization = "Bearer $adm" }
+Invoke-RestMethod -Method Post http://localhost:4000/usuarios -Headers $HA -ContentType 'application/json' -Body '{"usuario":"ana","senha":"ana12345"}'
+Invoke-RestMethod -Method Post http://localhost:4000/contas -Headers $HA -ContentType 'application/json' -Body '{"id":0,"nomeAluno":"Ana","dono":"ana","saldoInicial":1000}'
+Invoke-RestMethod -Method Post http://localhost:4001/contas -Headers $HA -ContentType 'application/json' -Body '{"id":1,"nomeAluno":"Ana","dono":"ana","saldoInicial":500}'
+Invoke-RestMethod -Method Post http://localhost:4002/contas -Headers $HA -ContentType 'application/json' -Body '{"id":2,"nomeAluno":"Ana","dono":"ana","saldoInicial":300}'
+```
+
+**3. Login e funções auxiliares.** Executados no terminal da direita antes de cada bateria de evidências. O token JWT da `ana` vale 1 hora; quando expira, as chamadas respondem `401` e basta repetir as duas primeiras linhas.
+
+| Função         | O que faz                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| `contas`       | Mostra saldo, reservado e disponível das contas 0, 1 e 2, e a soma dos saldos             |
+| `transferir`   | Transfere o valor informado da conta 0 para a conta 1 e mostra a resposta e o HTTP        |
+| `txid`         | Extrai o `txId` da resposta de uma transferência                                          |
+| `ultimo_tx`    | Busca o `txId` da última transação coordenada pela líder (útil quando a resposta é `503`) |
+| `lider`        | Espera até a Agência 2 ser reconhecida como líder                                         |
+| `aws`          | Executa o `awslocal` no LocalStack, filtrando o aviso de descontinuação que ele imprime   |
+| `api`          | Consulta um comprovante pelo API Gateway                                                  |
+| `comprovantes` | Mostra, pelo `transacoes.py`, as coordenações com a situação do comprovante (outbox)      |
+
+```bash
+# macOS e Linux (zsh)
+TOKEN=$(curl -s -X POST http://localhost:4000/auth/login -H "Content-Type: application/json" -d '{"usuario":"ana","senha":"ana12345"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+A="Authorization: Bearer $TOKEN"
+TI=$(grep '^TOKEN_INTERNO=' .env | cut -d= -f2)
+
+contas() { python3 - "$TOKEN" <<'PY'
+import sys, json, urllib.request
+token = sys.argv[1]
+soma = 0
+for i in range(3):
+    try:
+        req = urllib.request.Request(f"http://localhost:400{i}/contas/{i}", headers={"Authorization": f"Bearer {token}"})
+        c = json.load(urllib.request.urlopen(req, timeout=3))
+        soma += c["saldo"]
+        print(f"conta {i}: saldo {c['saldo']} | reservado {c['reservado']} | disponivel {c['disponivel']}")
+    except Exception as e:
+        print(f"conta {i}: indisponivel ({e})")
+print(f"soma dos saldos: {soma}")
+PY
+}
+
+transferir() { curl -s -w "\nHTTP %{http_code}\n" -X POST http://localhost:4000/transferencias -H "$A" -H "Content-Type: application/json" -d "{\"idOrigem\":0,\"idDestino\":1,\"valor\":$1}"; }
+txid() { python3 -c 'import sys,json;print(json.loads(sys.stdin.readline()).get("txId",""))'; }
+ultimo_tx() { curl -s http://localhost:4002/2pc/transacoes -H "x-token-interno: $TI" | python3 -c 'import sys,json;print(json.load(sys.stdin)["coordenacoes"][-1]["txId"])'; }
+lider() { until curl -s http://localhost:4000/bully/lider | grep -q '"liderAtual":2'; do sleep 1; done; echo "líder 2 pronta"; }
+aws() { docker compose exec -T localstack awslocal "$@" 2>&1 | grep -vE "^=+$|WARNING: 'awslocal'|no longer receives updates|Get started with|Switch your scripts|docs\.localstack\.cloud|Continuing with 'awslocal'|^[[:space:]]*$"; }
+api() { curl -s -w "\nHTTP %{http_code}\n" "http://localhost:4566/restapis/$API_ID/prod/_user_request_/comprovantes/$1"; }
+comprovantes() { (cd agencia && PORTA_BASE=4000 .venv/bin/python transacoes.py) | grep "comprovante="; }
+API_ID=$(aws apigateway get-rest-apis --query 'items[0].id' --output text | tail -n 1)
+```
+
+```powershell
+# Windows (PowerShell)
+$TOKEN = (Invoke-RestMethod -Method Post http://localhost:4000/auth/login -ContentType 'application/json' -Body '{"usuario":"ana","senha":"ana12345"}').token
+$H = @{ Authorization = "Bearer $TOKEN" }
+$TI = ((Get-Content .env | Where-Object { $_ -like 'TOKEN_INTERNO=*' }) -replace '^TOKEN_INTERNO=', '').Trim('"')
+
+function contas {
+    $soma = 0
+    foreach ($i in 0..2) {
+        try {
+            $c = Invoke-RestMethod "http://localhost:400$i/contas/$i" -Headers $H -TimeoutSec 3
+            $soma += $c.saldo
+            "conta ${i}: saldo $($c.saldo) | reservado $($c.reservado) | disponivel $($c.disponivel)"
+        } catch { "conta ${i}: indisponivel ($($_.Exception.Message))" }
+    }
+    "soma dos saldos: $soma"
+}
+
+function transferir($valor) {
+    $corpo = @{ idOrigem = 0; idDestino = 1; valor = $valor } | ConvertTo-Json -Compress
+    try {
+        $r = Invoke-RestMethod -Method Post http://localhost:4000/transferencias -Headers $H -ContentType 'application/json' -Body $corpo
+        $global:TX = $r.txId
+        $r | ConvertTo-Json -Compress
+        'HTTP 200'
+    } catch {
+        $corpoErro = $_.ErrorDetails.Message
+        try { $global:TX = ($corpoErro | ConvertFrom-Json).txId } catch { $global:TX = $null }
+        $corpoErro
+        "HTTP $([int]$_.Exception.Response.StatusCode)"
+    }
+}
+
+function ultimo_tx { (Invoke-RestMethod http://localhost:4002/2pc/transacoes -Headers @{ 'x-token-interno' = $TI }).coordenacoes[-1].txId }
+function lider { do { Start-Sleep 1; try { $l = (Invoke-RestMethod http://localhost:4000/bully/lider).liderAtual } catch { $l = $null } } until ($l -eq 2); 'líder 2 pronta' }
+function aws { docker compose exec -T localstack awslocal @args 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch "^=+$|WARNING: 'awslocal'|no longer receives updates|Get started with|Switch your scripts|docs\.localstack\.cloud|Continuing with 'awslocal'|^\s*$" } }
+function api($txId) {
+    try { Invoke-RestMethod "http://localhost:4566/restapis/$API_ID/prod/_user_request_/comprovantes/$txId" | ConvertTo-Json -Compress; 'HTTP 200' }
+    catch { $_.ErrorDetails.Message; "HTTP $([int]$_.Exception.Response.StatusCode)" }
+}
+function comprovantes { Push-Location agencia; $env:PORTA_BASE = 4000; .\.venv\Scripts\python transacoes.py | Select-String 'comprovante='; Pop-Location }
+$API_ID = (aws apigateway get-rest-apis --query 'items[0].id' --output text | Select-Object -Last 1).Trim()
+```
+
+No PowerShell, a função `transferir` guarda o `txId` da última transferência em `$TX`, que substitui o `TX=$(transferir ... | txid)` do zsh.
+
+**4. Terminal dos logs.** Fica aberto à esquerda durante os testes, mostrando só os eventos do protocolo:
+
+```bash
+# macOS e Linux
+docker compose logs -f -n 0 agencia-0 agencia-1 agencia-2 | grep -E --line-buffered "2PC_|NUVEM|FALHA"
+```
+
+```powershell
+# Windows (PowerShell)
+docker compose logs -f -n 0 agencia-0 agencia-1 agencia-2 | Select-String '2PC_|NUVEM|FALHA'
+```
+
+**5. Comandos de cada evidência** (macOS; no PowerShell, as funções têm os mesmos nomes):
+
+| Evidência                          | Comandos principais                                                                                                                                               |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose-up.png`                   | `docker compose ps`                                                                                                                                               |
+| `persistencia-volume.png`          | `curl http://localhost:4000/contas/0 -H "Authorization: Bearer $TOKEN"`, `docker compose restart agencia-0`, `sleep 3` e o mesmo `curl` de novo                   |
+| `token-interno-401.png`            | `curl http://localhost:4000/2pc/transacoes` sem o cabeçalho (`401`) e com `-H "x-token-interno: $TI"` (`200`)                                                     |
+| Parte B (3 prints)                 | `POST /2pc/preparar` e `POST /2pc/decidir` chamados à mão com `-H "x-token-interno: $TI"` e `txId` fixos (`teste-1`, `teste-2`)                                   |
+| `2pc-commit.png` e `2pc-abort.png` | `contas`, `transferir 100` ou `transferir 99999`, e `contas` de novo                                                                                              |
+| `2pc-abort-conta-inexistente.png`  | Transferência da conta 0 para a conta 99                                                                                                                          |
+| Parte D (5 cenários)               | `export FALHA_2PC_<id>=<ponto>`, `docker compose up -d agencia-<id>`, `lider`, `transferir`, `sleep` e `contas`; detalhes em [Testes de falha](#-testes-de-falha) |
+| `bloqueio.png`                     | Cenário 3 com `docker update --restart=no iceibank-agencia-2-1`, para a líder não voltar sozinha, e um saque do valor reservado                                   |
+| Parte E (3 prints)                 | `transferir` e `PORTA_BASE=4000 .venv/bin/python transacoes.py`, antes, durante e depois do bloqueio                                                              |
+| `localstack-saude.png`             | `curl -s http://localhost:4566/_localstack/health`, filtrado pelos serviços usados                                                                                |
+| `comprovante-s3-dynamo.png`        | `transferir 100`, `transferir 99999`, `aws s3 ls s3://iceibank-comprovantes/comprovantes/` e `aws dynamodb scan --table-name comprovantes`                        |
+| `api-comprovante.png`              | `api <txId do COMMIT>`, `api <txId do ABORT>` e `api nao-existe-123`                                                                                              |
+| `nuvem-fora-do-ar.png`             | `docker compose stop localstack`, `transferir 100`, LocalStack recriado, `init.sh` e `api <txId>`                                                                 |
+| Prints do outbox                   | Os mesmos testes da nuvem fora do ar e dos cenários 3 e 4, com `comprovantes` e `api` no final                                                                    |
+
+Entre um cenário de falha e outro, a variável `FALHA_2PC_<id>` foi limpa (`unset`), o container foi recriado com `docker compose up -d`, e os marcadores foram apagados com `docker compose exec agencia-<id> sh -c 'rm -f /dados/falha-*'`. A cada recriação do LocalStack, o `init.sh` foi executado de novo e o `API_ID` foi recalculado.
 
 ---
 
