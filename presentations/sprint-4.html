@@ -1967,7 +1967,7 @@ body {
             </div>
             <span class="badge-unit" data-anim style="--i:2">Terminal · Docker · LocalStack</span>
         </div>
-        <div class="video-slot" id="videoSlot" data-src="" data-anim style="--i:3">
+        <div class="video-slot" id="videoSlot" data-src="demo-sprint-4.mp4" data-anim style="--i:3">
             <div>
                 <div class="play"><svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.52.85l10.4-6.5a1 1 0 0 0 0-1.7L9.52 4.65A1 1 0 0 0 8 5.5Z"/></svg></div>
                 <strong>Espaço do vídeo de demonstração</strong>
@@ -2012,7 +2012,7 @@ body {
         { time: '0:30', text: 'Fora do caminho crítico, a líder publica cada decisão no SNS. O SNS entrega na fila SQS, que aciona a Lambda gerar-comprovante, que grava no S3 e no DynamoDB, de forma idempotente e com batchItemFailures. A segunda função, que eu escrevi em Python, devolve o comprovante pelo API Gateway. Com o LocalStack parado, a transferência funcionou normalmente.' },
         { time: '0:40', text: 'Os testes mostraram que o comprovante se perdia em três situações: nuvem fora do ar, líder caindo entre decidir e publicar, e aborto presumido. O outbox resolve as três: o evento é gravado no disco na mesma escrita da decisão, e um relay tenta publicar a cada 5 segundos até o SNS confirmar. Isso importa porque o 503 é ambíguo: o cliente pode receber erro numa transferência que aconteceu, e o comprovante é a prova.' },
         { time: '0:20', text: 'Para gerar as evidências sempre do mesmo jeito, criei funções auxiliares no terminal: contas mostra os saldos e a soma, transferir faz a transferência, txid e ultimo_tx recuperam o identificador, lider espera a eleição, aws e api consultam a nuvem, e comprovantes mostra o outbox. É isso que vai aparecer no vídeo.' },
-        { time: 'vídeo', text: 'Deixe o vídeo rodar e comente os momentos-chave.' },
+        { time: '2:17', text: 'Deixe o vídeo rodar e comente: tudo sobe com um comando e a Agência 2 vira líder; a transferência passa pelas duas fases do 2PC; o saldo insuficiente vira ABORT; a líder cai no meio do 2PC e volta com o aborto presumido; o comprovante aparece na nuvem; e, com a nuvem fora, o outbox publica o comprovante sozinho quando ela volta. No fim, o aviso de que o frontend e o app não mudaram neste sprint.' },
         { time: '0:05', text: 'Obrigado! Fico à disposição para dúvidas.' },
     ];
 
